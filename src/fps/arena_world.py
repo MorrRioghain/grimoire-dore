@@ -13,7 +13,9 @@ import pygame
 
 from src.fps.chapters import CHAPTERS, build_map, routes
 from src.fps.seals import SealMagic
-from src.fps.folio import SEALS
+from src.fps.folio import SEALS, SUMMONS
+from src.fps.pilgrimage import Pilgrimage
+from src.fps.vaults import cloisters
 
 from src.config import PALETTE
 from src.contracts import EnchantmentType, SpellId, WeaponType
@@ -258,7 +260,7 @@ class ArenaTome:
 
 
 @dataclass
-class RelicPedestal:
+class Chest:
     relic: IsaacRelic
     x: float
     y: float
@@ -319,7 +321,10 @@ LAYERS.extend((key,title) for key,title,_ in CHAPTERS)
 LAYER_LAYOUTS.extend(build_map(i) for i in range(len(CHAPTERS)))
 
 
-class ArenaWorld(SealMagic):
+LAYER_LAYOUTS = [cloisters(rows, i) for i, rows in enumerate(LAYER_LAYOUTS)]
+
+
+class ArenaWorld(SealMagic, Pilgrimage):
     """ULTRAKILL x Binding of Isaac 3D FPS arena state."""
 
     def __init__(self, quests: QuestSystem, *, seed: int | None = None) -> None:
@@ -391,8 +396,7 @@ class ArenaWorld(SealMagic):
 
         self.projectiles: list[ArenaProjectile] = []
         self.enemies: list[ArenaEnemy] = []
-        self.tomes: list[ArenaTome] = self._spawn_tomes()
-        self.pedestals: list[RelicPedestal] = []
+        self.gold = 0
         self.props: list[dict] = self._spawn_props()
 
         self._setup_layer(0)
@@ -488,15 +492,20 @@ class ArenaWorld(SealMagic):
                 )
             )
 
-        # Spawn 4 Isaac Treasure Pedestals per layer with uncollected 3D relics
+        # Reserve one relic for the chest and three for the merchants.
         owned_ids = {r.id for r in self.relics}
         pool = draw_relics(RELIC_CATALOG, owned_ids, self.layer_index, self._rng)
         self.active_sun = self.active_monstrosity = None
         self.stasis = 0.0
         self.arcs.clear()
         self.projectiles.clear()
-        spots = [(10.5, 21.5), (17.5, 21.5), (4.5, 13.5), (23.5, 13.5)]
-        self.pedestals = [RelicPedestal(pool[i % len(pool)], sx, sy) for i, (sx, sy) in enumerate(spots)]
+        self.in_camp = False
+        self.sold = set()
+        self.stock = pool[1:]
+        self.coins = []
+        self.tomes = []
+        spot = [(3,8),(24,6),(3,10),(24,7),(4,13),(22,13),(8,9),(18,14)][layer_idx]
+        self.chest = Chest(pool[0], spot[0]+.5, spot[1]+.5)
         if layer_idx >= 4:
             boss = self.active_boss
             boss.boss_name = ("THE TIDEKEEPER","ASHEN PROVOST","THORN SCRIBE","THE LAST STAR")[layer_idx-4]
@@ -504,15 +513,11 @@ class ArenaWorld(SealMagic):
             for j in range(layer_idx-2):
                 kind = ("gargoyle","censer_knight","ink_wraith")[(j+layer_idx)%3]
                 self.enemies.append(ArenaEnemy(kind, 3.5+j*5, 8.5, 80*scale,80*scale,2.1,16))
-        picked = {t.id for t in self.tomes if t.collected}
-        self.tomes = self._spawn_tomes()
         self.props = self._spawn_props()
-        for tome in self.tomes:
-            tome.collected = tome.id in picked
         # Move obstructed spawns onto reachable tile centers, including old maps.
         cells = routes(self.grid,(14,24))
         used = {(14,24),(14,2)}
-        for obj in [*self.tomes,*self.pedestals,*self.enemies,*self.props]:
+        for obj in [self.chest,*self.enemies,*self.props]:
             prop = isinstance(obj,dict)
             x,y = (obj["x"],obj["y"]) if prop else (obj.x,obj.y)
             cell = int(x),int(y)
@@ -528,17 +533,6 @@ class ArenaWorld(SealMagic):
         self.player_x, self.player_y = 14.0, 24.5
         self.player_z = self.floor_height_at(self.player_x, self.player_y)
         self.player_vz = 0.0
-
-    def _spawn_tomes(self) -> list[ArenaTome]:
-        return [
-            ArenaTome("tome_gale_sigil", "Tome of Gale Sigil", 6.5, 22.5, spell_id=SpellId.GALE_SIGIL),
-            ArenaTome("tome_iron_bramble", "Tome of Iron Bramble", 21.5, 22.5, spell_id=SpellId.IRON_BRAMBLE),
-            ArenaTome("tome_aegis_halo", "Tome of Aegis Halo", 14.0, 18.5, spell_id=SpellId.AEGIS_HALO),
-            ArenaTome("item_solar_lens_1", "Eclipsed Solar Lens I", 3.5, 6.5, quest_item="solar_lens"),
-            ArenaTome("item_solar_lens_2", "Eclipsed Solar Lens II", 24.5, 6.5, quest_item="solar_lens"),
-            ArenaTome("item_forbidden_plate_1", "Forbidden Plate I", 3.5, 16.5, quest_item="forbidden_plate"),
-            ArenaTome("item_forbidden_plate_2", "Forbidden Plate II", 24.5, 16.5, quest_item="forbidden_plate"),
-        ]
 
     def _spawn_props(self) -> list[dict]:
         coords = [(10.5, 22.5), (17.5, 22.5), (8.5, 13.5), (19.5, 13.5), (10.5, 5.5), (17.5, 5.5)]
@@ -901,7 +895,7 @@ class ArenaWorld(SealMagic):
             if not targets:
                 self.quests.add_notification("Aim at a visible enemy", 1.0)
                 return False
-        if sid in (ArenaPage.STAR, ArenaPage.BLADES) and not self.visible_foes(self.player_x,self.player_y,14):
+        if sid in (ArenaPage.STAR, ArenaPage.BLADES, ArenaPage.SERPENT) and not self.visible_foes(self.player_x,self.player_y,14):
             self.quests.add_notification("No visible foes in range",1)
             return False
         self.mana -= sdef.mana_cost
@@ -910,7 +904,7 @@ class ArenaWorld(SealMagic):
         cos_y, sin_y = math.cos(self.player_yaw), math.sin(self.player_yaw)
         dmg_mult = self.synergy.damage_mult
 
-        if sid in SEALS:
+        if sid in SEALS or sid in SUMMONS:
             self.cast_seal(sid,cos_y,sin_y)
         elif sid == SpellId.LUMINOUS_QUILL:
             if self.synergy.brimstone:
@@ -1016,9 +1010,7 @@ class ArenaWorld(SealMagic):
                 self.hp = min(self.max_hp,self.hp+28)
                 self.mana = self.max_mana
                 self.quests.add_notification(f"Level {self.level}  /  +8 HP   +4 ink   +6% damage", 2.8)
-            for page, earned in ((ArenaPage.CHAIN, self.kills == 3), (ArenaPage.STILL, enemy.is_boss)):
-                if earned and self.unlock_spell(page):
-                    self.quests.add_notification(f"{PAGES[page][0]} page acquired: {SPELL_CATALOG[page].name}", 3.0)
+            self.drop_loot(enemy)
             # ULTRAKILL Blood-Fuel: close-range kills heal HP!
             if close_range or math.hypot(enemy.x - self.player_x, enemy.y - self.player_y) < 3.4:
                 self.hp = min(self.max_hp, self.hp + 15.0)
@@ -1027,6 +1019,8 @@ class ArenaWorld(SealMagic):
             self.quests.record_event("enemy_killed", enemy.kind, spell_system=self, weapon_system=self)
 
     def update(self, dt: float) -> None:
+        if self.in_camp or self.completed:
+            return
         self.mana = min(self.max_mana, self.mana + 11.0 * dt)
         self.invuln_timer = max(0.0, self.invuln_timer - dt)
         self.dash_timer = max(0.0, self.dash_timer - dt)
@@ -1092,24 +1086,7 @@ class ArenaWorld(SealMagic):
                 if not e.dead and math.hypot(e.x - self.player_x, e.y - self.player_y) < 2.2:
                     self._damage_enemy(e, 20.0 * self.synergy.damage_mult * dt, EnchantmentType.NONE)
 
-        # Isaac Relic Pedestal Pickups
-        for ped in self.pedestals:
-            if not ped.collected and math.hypot(ped.x - self.player_x, ped.y - self.player_y) < 1.1:
-                ped.collected = True
-                self.collect_relic(ped.relic)
-
-        # Tome & Quest Item Pickups
-        for t in self.tomes:
-            if not t.collected and math.hypot(t.x - self.player_x, t.y - self.player_y) < 1.05:
-                t.collected = True
-                if t.spell_id is not None:
-                    self.unlock_spell(t.spell_id)
-                    self.quests.add_notification(f"{PAGES[t.spell_id][0]} page: {t.title}", 3.5)
-                    self.quests.record_event("tome_collected", t.id, spell_system=self, weapon_system=self)
-                if t.quest_item is not None:
-                    self.quests.add_notification(f"Relic Recovered: {t.title}", 3.5)
-                    self.quests.record_event("item_collected", t.quest_item, spell_system=self, weapon_system=self)
-
+        self.gather()
         # Projectiles (3D trajectories: corkscrew helix, ballistic mortar, 3D homing, tilted orbit, ribbon trails!)
         alive_projs: list[ArenaProjectile] = []
         for p in self.projectiles:
@@ -1181,7 +1158,7 @@ class ArenaWorld(SealMagic):
                         if p.spell_id == SpellId.GALE_SIGIL:
                             e.vz = max(e.vz, 4.0)
                         tag = "+PARRY KILL" if p.parried else ("+HOMING" if p.homing else "")
-                        self._damage_enemy(e, p.damage, EnchantmentType.NONE, tag)
+                        self._damage_enemy(e, p.damage, EnchantmentType.EMBER if p.spell_id == ArenaPage.SERPENT else EnchantmentType.NONE, tag)
                         if p.explosive:
                             self._explode_at(p.x, p.y, p.damage, p.color)
                         hit = True
@@ -1290,10 +1267,6 @@ class ArenaWorld(SealMagic):
 
         # Layer Clear -> Open Golden Descent Gate to next deeper ULTRAKILL Layer!
         if alive_enemies == 0 and self.descent_gate is None:
-            if self.layer_index < len(SEALS):
-                page = tuple(SEALS)[self.layer_index]
-                if self.unlock_spell(page):
-                    self.quests.add_notification(f"Seal earned  /  {SPELL_CATALOG[page].name}   [T] Bind",4)
             self.descent_gate = (14.0, 2.5)
             self.projectiles.clear()
             self.quests.add_notification("LAYER CLEARED! Enter the Descent Gate north to descend deeper!", 4.5)
@@ -1302,12 +1275,11 @@ class ArenaWorld(SealMagic):
         if self.descent_gate is not None:
             gx, gy = self.descent_gate
             if math.hypot(self.player_x - gx, self.player_y - gy) < 1.2:
+                self.gather(sweep=True)
                 if self.layer_index == len(LAYERS)-1:
                     self.completed = True
                     return
-                self.hp = min(self.max_hp, self.hp + 40.0)
-                self._setup_layer(self.layer_index + 1)
-                self.quests.add_notification(f"DESCENDED TO {self.layer_title}", 3.5)
+                self.in_camp = True
 
         self.quests.update(dt)
 
