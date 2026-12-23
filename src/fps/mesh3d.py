@@ -90,8 +90,33 @@ class Mesh3D:
         return surf
 
 
+    @classmethod
+    def load_any(cls, path: Path, max_faces: int = 1800) -> Optional["Mesh3D"]:
+        """Load .obj directly or .glb/.gltf (Tencent Hunyuan3D output) via trimesh."""
+        if path.suffix.lower() == ".obj":
+            return cls.load_obj(path)
+        if path.suffix.lower() in (".glb", ".gltf"):
+            try:
+                import trimesh  # type: ignore
+
+                loaded = trimesh.load(str(path), force="mesh")
+                if isinstance(loaded, trimesh.Scene):
+                    loaded = loaded.dump(concatenate=True)
+                verts = np.asarray(loaded.vertices, dtype=np.float32)
+                faces_arr = np.asarray(loaded.faces, dtype=np.int32)
+                if len(faces_arr) > max_faces:
+                    step = max(1, len(faces_arr) // max_faces)
+                    faces_arr = faces_arr[::step]
+                faces = [(int(f[0]), int(f[1]), int(f[2])) for f in faces_arr]
+                if len(verts) > 0 and len(faces) > 0:
+                    return cls(verts, faces)
+            except Exception:
+                return None
+        return None
+
+
 class MeshyModelBank:
-    """Caches 8-angle 3D turntables for any Meshy.ai .obj models placed in assets/models/."""
+    """Caches 8-angle 3D turntables for any Tencent Hunyuan3D (.glb) or .obj models in assets/models/."""
 
     def __init__(self, models_dir: Path | None = None) -> None:
         self.models_dir = models_dir or _MODELS_DIR
@@ -101,12 +126,16 @@ class MeshyModelBank:
     def _load_available(self) -> None:
         if not self.models_dir.is_dir():
             return
-        for obj_path in self.models_dir.glob("*.obj"):
-            mesh = Mesh3D.load_obj(obj_path)
-            if mesh is not None:
-                self._turntables[obj_path.stem.lower()] = [
-                    mesh.render_dore_view(i * (math.tau / 8.0), size=168) for i in range(8)
-                ]
+        for pattern in ("*.glb", "*.gltf", "*.obj"):
+            for mesh_path in self.models_dir.glob(pattern):
+                key = mesh_path.stem.lower()
+                if key in self._turntables:
+                    continue
+                mesh = Mesh3D.load_any(mesh_path)
+                if mesh is not None:
+                    self._turntables[key] = [
+                        mesh.render_dore_view(i * (math.tau / 8.0), size=168) for i in range(8)
+                    ]
 
     def get_view(self, kind: str, rel_angle: float) -> Optional[pygame.Surface]:
         views = self._turntables.get(kind.lower())

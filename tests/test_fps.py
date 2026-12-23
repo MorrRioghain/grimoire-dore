@@ -123,3 +123,30 @@ def test_ultrakill_mechanics_and_isaac_synergies():
         world.move_player(0.0, 0.0, jump=False, dash=False, dt=0.05, slide_or_slam=False)
     assert not world.is_slamming
     assert len(world.explosions) >= 1
+
+
+def test_3d_spell_trajectories_helix_mortar_and_trails():
+    from src.fps.isaac_items import RELIC_CATALOG
+
+    quests = QuestSystem()
+    world = ArenaWorld(quests)
+    world.player_pitch = 0.25
+
+    # Luminous Quill corkscrew helix + 3D trail
+    assert world.cast_equipped_spell((180, 210, 220))
+    p = world.projectiles[0]
+    assert p.helix_amp > 0.0
+    assert p.vz > 0.0
+    for _ in range(6):
+        world.update(1.0 / 60.0)
+    assert len(p.trail) >= 5
+
+    # Ipecac ballistic mortar arc (gravity > 0, positive launch vz)
+    world.collect_relic(RELIC_CATALOG["ipecac_phial"])
+    world.spell_cooldowns[SpellId.LUMINOUS_QUILL] = 0.0
+    world.mana = 100.0
+    world.projectiles.clear()
+    assert world.cast_equipped_spell((136, 206, 98))
+    mortar = world.projectiles[0]
+    assert mortar.gravity > 0.0
+    assert mortar.vz > 3.0

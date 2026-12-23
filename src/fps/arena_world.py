@@ -163,6 +163,11 @@ class ArenaProjectile:
     source: str  # "player" or "enemy"
     color: tuple[int, int, int]
     spell_id: Optional[SpellId] = None
+    z: float = 0.0
+    vz: float = 0.0
+    gravity: float = 0.0
+    helix_amp: float = 0.0
+    helix_phase: float = 0.0
     scale: float = 1.0
     homing: bool = False
     explosive: bool = False
@@ -170,6 +175,7 @@ class ArenaProjectile:
     orbit_angle: float = 0.0
     orbit_radius: float = 1.6
     parried: bool = False
+    trail: list[tuple[float, float, float]] = field(default_factory=list)
 
 
 @dataclass
@@ -545,27 +551,56 @@ class ArenaWorld:
         count = self.synergy.shot_count
         spread = 0.14 if count > 1 else 0.0
         base_ang = math.atan2(dir_y, dir_x)
+        # 3D pitch-aimed vertical velocity + signature trajectory per spell/synergy
+        pitch_vz = math.sin(self.player_pitch) * speed * 0.75
+        gravity = 0.0
+        helix_amp = 0.0
+        start_z = self.player_z + 0.05
+
+        if self.synergy.explosive:
+            # Ipecac ballistic mortar arc!
+            pitch_vz += 3.6
+            gravity = 9.8
+        elif spell_id == SpellId.LUMINOUS_QUILL:
+            # Corkscrew helical ink-lance!
+            helix_amp = 0.24
+        elif spell_id == SpellId.IRON_BRAMBLE:
+            # Ground-hugging thorn eruption wave!
+            start_z = self.floor_height_at(self.player_x, self.player_y) - 0.15
+            pitch_vz = 0.0
+        elif spell_id == SpellId.GALE_SIGIL:
+            # Rising cyclone vortex!
+            pitch_vz += 1.6
+
         for i in range(count):
             off = (i - (count - 1) * 0.5) * spread
             a = base_ang + off
+            sx = self.player_x + math.cos(a) * 0.55
+            sy = self.player_y + math.sin(a) * 0.55
             self.projectiles.append(
                 ArenaProjectile(
-                    x=self.player_x + math.cos(a) * 0.55,
-                    y=self.player_y + math.sin(a) * 0.55,
+                    x=sx,
+                    y=sy,
                     vx=math.cos(a) * speed,
                     vy=math.sin(a) * speed,
                     damage=damage,
                     radius=0.35 * self.synergy.proj_scale,
-                    remaining=1.8 if not self.synergy.orbiting else 2.6,
+                    remaining=1.9 if not self.synergy.orbiting else 2.6,
                     source="player",
                     color=PALETTE["solar_gold"] if self.synergy.homing else color,
                     spell_id=spell_id,
+                    z=start_z,
+                    vz=pitch_vz,
+                    gravity=gravity,
+                    helix_amp=helix_amp,
+                    helix_phase=i * 2.1,
                     scale=self.synergy.proj_scale,
                     homing=self.synergy.homing,
                     explosive=self.synergy.explosive,
                     orbiting=self.synergy.orbiting,
                     orbit_angle=a,
                     orbit_radius=1.5 + i * 0.25,
+                    trail=[(sx, sy, start_z)],
                 )
             )
 
@@ -616,6 +651,7 @@ class ArenaWorld:
         elif sid == SpellId.GALE_SIGIL:
             self.player_vz = max(self.player_vz, 5.2)
             self.style.add("+GALE VAULT", 60.0)
+            self._spawn_player_projectile(cos_y, sin_y, 8.8, 26.0 * dmg_mult, PALETTE["glyph_silver"], sid)
             for e in self.enemies:
                 if not e.dead:
                     dx, dy = e.x - self.player_x, e.y - self.player_y
@@ -746,31 +782,60 @@ class ArenaWorld:
                     self.quests.add_notification(f"Relic Recovered: {t.title}", 3.5)
                     self.quests.record_event("item_collected", t.quest_item, spell_system=self, weapon_system=self)
 
-        # Projectiles (with Isaac Homing, Tiny Planet Orbit, and Ipecac Explosive Blasts!)
+        # Projectiles (3D trajectories: corkscrew helix, ballistic mortar, 3D homing, tilted orbit, ribbon trails!)
         alive_projs: list[ArenaProjectile] = []
         for p in self.projectiles:
             p.remaining -= dt
+            p.trail.append((p.x, p.y, p.z))
+            if len(p.trail) > 9:
+                p.trail.pop(0)
+
             if p.orbiting and p.source == "player":
-                p.orbit_angle += 5.2 * dt
-                p.orbit_radius += 1.6 * dt
+                p.orbit_angle += 5.4 * dt
+                p.orbit_radius += 1.5 * dt
                 p.x = self.player_x + math.cos(p.orbit_angle) * p.orbit_radius
                 p.y = self.player_y + math.sin(p.orbit_angle) * p.orbit_radius
+                p.z = self.player_z + math.sin(p.orbit_angle * 2.0) * 0.45
             else:
                 if p.homing and p.source == "player":
-                    best_e, best_d = None, 9.0
+                    best_e, best_d = None, 10.5
                     for e in self.enemies:
                         if not e.dead:
                             d = math.hypot(e.x - p.x, e.y - p.y)
                             if d < best_d:
                                 best_e, best_d = e, d
                     if best_e is not None and best_d > 0.05:
-                        spd = max(6.0, math.hypot(p.vx, p.vy))
+                        spd = max(6.5, math.hypot(p.vx, p.vy))
                         tx = (best_e.x - p.x) / best_d * spd
                         ty = (best_e.y - p.y) / best_d * spd
-                        p.vx += (tx - p.vx) * min(1.0, 7.5 * dt)
-                        p.vy += (ty - p.vy) * min(1.0, 7.5 * dt)
-                p.x += p.vx * dt
-                p.y += p.vy * dt
+                        p.vx += (tx - p.vx) * min(1.0, 8.5 * dt)
+                        p.vy += (ty - p.vy) * min(1.0, 8.5 * dt)
+                        target_z = best_e.z + 0.25
+                        p.vz += ((target_z - p.z) * 6.0 - p.vz) * min(1.0, 6.0 * dt)
+
+                if p.gravity != 0.0:
+                    p.vz -= p.gravity * dt
+
+                # Helical corkscrew lateral & vertical weave for Luminous Quill
+                hx, hy, hz = 0.0, 0.0, 0.0
+                if p.helix_amp > 0.0:
+                    p.helix_phase += 16.0 * dt
+                    spd = max(0.1, math.hypot(p.vx, p.vy))
+                    perp_x, perp_y = -p.vy / spd, p.vx / spd
+                    hx = perp_x * math.cos(p.helix_phase) * p.helix_amp * 5.0 * dt
+                    hy = perp_y * math.cos(p.helix_phase) * p.helix_amp * 5.0 * dt
+                    hz = math.sin(p.helix_phase) * p.helix_amp * 3.5 * dt
+
+                p.x += p.vx * dt + hx
+                p.y += p.vy * dt + hy
+                p.z += p.vz * dt + hz
+
+                # Ground bounce / detonation for ballistic mortar shots
+                fl_z = self.floor_height_at(p.x, p.y) - 0.35
+                if p.gravity > 0.0 and p.z <= fl_z:
+                    if p.explosive and p.source == "player":
+                        self._explode_at(p.x, p.y, p.damage, p.color)
+                    continue
 
             if p.remaining <= 0.0 or (not p.orbiting and self.is_blocked(p.x, p.y, 0.12)):
                 if p.explosive and p.source == "player":
@@ -780,8 +845,10 @@ class ArenaWorld:
             hit = False
             if p.source == "player":
                 for e in self.enemies:
-                    hit_r = (0.85 if e.is_boss else 0.55) * max(1.0, p.scale * 0.65)
+                    hit_r = (0.90 if e.is_boss else 0.60) * max(1.0, p.scale * 0.65)
                     if not e.dead and math.hypot(e.x - p.x, e.y - p.y) < hit_r:
+                        if p.spell_id == SpellId.GALE_SIGIL:
+                            e.vz = max(e.vz, 4.0)
                         tag = "+PARRY KILL" if p.parried else ("+HOMING" if p.homing else "")
                         self._damage_enemy(e, p.damage, EnchantmentType.NONE, tag)
                         if p.explosive:

@@ -686,8 +686,28 @@ class FPSRenderer:
             elif kind == "projectile":
                 p_scale = float(getattr(obj, "scale", 1.0))
                 sz = max(24, min(280, int((280 * p_scale) / ty)))
-                cy = horizon_px + v_shift_px
-                # Choose rich engraved VFX sprite by spell type (no plain circles!)
+                pz_off = int((float(getattr(obj, "z", 0.0)) * 145.0) / ty)
+                cy = horizon_px + v_shift_px - pz_off
+
+                # Tapered 3D glowing ribbon trail showing corkscrew, mortar arc, & homing curves!
+                trail = getattr(obj, "trail", None) or []
+                if len(trail) >= 2:
+                    t_pts: list[tuple[int, int]] = []
+                    for tx_w, ty_w, tz_w in trail:
+                        tp = self._project_point(tx_w, ty_w, px, py, dir_x, dir_y, plane_x, plane_y)
+                        if tp is not None and tp[1] > 0.2:
+                            tsx = int((self.width * 0.5) * (1.0 + tp[0] / tp[1]))
+                            tsy = horizon_px + v_shift_px - int((tz_w * 145.0) / tp[1])
+                            t_pts.append((tsx, tsy))
+                    t_pts.append((screen_x, cy))
+                    for ti in range(len(t_pts) - 1):
+                        frac = (ti + 1) / max(1, len(t_pts))
+                        tw_px = max(2, int((10 * p_scale * frac) / max(0.8, ty * 0.5)))
+                        pygame.draw.line(surface, obj.color, t_pts[ti], t_pts[ti + 1], tw_px)
+                        if tw_px >= 4:
+                            pygame.draw.line(surface, PALETTE["solar_white"], t_pts[ti], t_pts[ti + 1], max(1, tw_px // 3))
+
+                # Choose rich engraved VFX sprite by spell type
                 vfx_key = "abyss" if obj.source == "enemy" else "quill"
                 if obj.spell_id == SpellId.IRON_BRAMBLE:
                     vfx_key = "bramble"
