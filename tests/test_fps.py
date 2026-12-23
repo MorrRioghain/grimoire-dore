@@ -19,7 +19,7 @@ def test_character_customization_cycle_and_persistence(tmp_path: Path):
     from src.fps.customization import SKIN_CATALOG
 
     c = CharacterCustomization()
-    assert len(SKIN_CATALOG) == 6
+    assert len(SKIN_CATALOG) == 4
     orig_id = c.skin.id
     c.cycle("skin_index", 1)
     assert c.skin.id != orig_id

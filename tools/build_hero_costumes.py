@@ -1,24 +1,26 @@
-"""Build 6 heroic protagonist costumes exclusively from the Occult Pilgrim-Mage engraving plate.
-
-Zero mob/enemy assets: every skin is our iconic Witch Hat Atelier x Trench Crusade hero
-in distinct Gustave Dore color-graded vestments with glowing eye, blade, and censer accents.
-"""
+"""Extract 4 completely distinct heroic Gustave Dore mage costume models (zero palette swaps, zero mobs)."""
 
 from __future__ import annotations
 
 from collections import deque
 from pathlib import Path
 import numpy as np
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
+from PIL import Image, ImageEnhance
 
 BRAIN = Path(r"C:\Users\mbora\.gemini\antigravity\brain\054ff0a4-9ae9-4070-a323-5933b4f32041")
 SKINS_DIR = Path(r"C:\Users\mbora\.gemini\antigravity\scratch\grimoire-dore\assets\skins")
-HERO_SRC = BRAIN / "occult_pilgrim_mage_engraving_1798038229951.jpg"
+
+HERO_MODELS = {
+    "hero_occult_pilgrim.png": "occult_pilgrim_mage_engraving_1798038229951.jpg",
+    "hero_astral_archmage.png": "astral_archmage_engraving_1798043304465.jpg",
+    "hero_plague_alchemist.png": "plague_mask_alchemist_1798043375978.jpg",
+    "hero_abyssal_warlock.png": "abyssal_warlock_1798043371302.jpg",
+}
 
 
-def extract_hero_base(target_h: int = 340) -> Image.Image:
-    """High-res border flood-fill extraction of our Occult Pilgrim-Mage."""
-    img = Image.open(HERO_SRC).convert("RGBA")
+def extract_hero_model(src_path: Path, target_h: int = 340) -> Image.Image:
+    """High-res border flood-fill alpha extraction preserving all internal white engraving highlights."""
+    img = Image.open(src_path).convert("RGBA")
     arr = np.array(img, dtype=np.uint8)
     h, w, _ = arr.shape
     lum = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
@@ -57,89 +59,36 @@ def extract_hero_base(target_h: int = 340) -> Image.Image:
     fringe = bg_d & (~bg)
     alpha[fringe] = np.minimum(alpha[fringe], np.clip((248.0 - lum[fringe]) * 3.4, 0, 255).astype(np.uint8))
 
-    arr[:, :, 3] = alpha
-    out = Image.fromarray(arr, "RGBA")
+    # Warm antique parchment engraving polish
+    rgb = arr[:, :, :3].astype(np.float32)
+    rgb[:, :, 0] = np.clip(rgb[:, :, 0] * 0.99 + 3.0, 0, 255)
+    rgb[:, :, 1] = np.clip(rgb[:, :, 1] * 0.95 + 1.0, 0, 255)
+    rgb[:, :, 2] = np.clip(rgb[:, :, 2] * 0.87, 0, 255)
+
+    out = Image.fromarray(np.dstack([rgb.astype(np.uint8), alpha]), "RGBA")
     bbox = out.getbbox()
     if bbox:
         out = out.crop(bbox)
     aspect = out.width / max(1, out.height)
     out = out.resize((max(32, int(round(target_h * aspect))), target_h), Image.Resampling.LANCZOS)
-    return out
 
-
-def grade_costume(
-    base: Image.Image,
-    shadow_rgb: tuple[int, int, int],
-    mid_rgb: tuple[int, int, int],
-    hi_rgb: tuple[int, int, int],
-    glow_rgb: tuple[int, int, int],
-    contrast: float = 1.22,
-) -> Image.Image:
-    """Apply rich 3-stop Gustave Dore duotone/tritone engraving color-grade + glowing eye/blade/censer."""
-    r, g, b, a = base.split()
-    gray = Image.merge("RGB", (r, g, b)).convert("L")
-    gray = ImageEnhance.Contrast(gray).enhance(contrast)
-    t = np.array(gray, dtype=np.float32) / 255.0
-
-    # Smooth 3-stop gradient map (shadows -> midtones -> parchment/metallic highlights)
-    low_w = np.clip(1.0 - t * 2.0, 0.0, 1.0)
-    mid_w = np.clip(1.0 - np.abs(t - 0.5) * 2.0, 0.0, 1.0)
-    hi_w = np.clip(t * 2.0 - 1.0, 0.0, 1.0)
-
-    rgb = np.zeros((*t.shape, 3), dtype=np.float32)
-    for c in range(3):
-        rgb[:, :, c] = low_w * shadow_rgb[c] + mid_w * mid_rgb[c] + hi_w * hi_rgb[c]
-
-    out = Image.fromarray(np.dstack([np.clip(rgb, 0, 255).astype(np.uint8), np.array(a, dtype=np.uint8)]), "RGBA")
-
-    # Add subtle glowing arcane accents at the hero's hooded eye, hanging censer, and dagger blade
-    w, h = out.size
-    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
-    # Hooded pinprick eye
-    ex, ey = int(w * 0.545), int(h * 0.215)
-    gd.ellipse([ex - 5, ey - 5, ex + 5, ey + 5], fill=(*glow_rgb, 145))
-    gd.ellipse([ex - 2, ey - 2, ex + 2, ey + 2], fill=(255, 252, 240, 255))
-    # Hanging brass censer ember core
-    cx, cy = int(w * 0.355), int(h * 0.72)
-    gd.ellipse([cx - 8, cy - 8, cx + 8, cy + 8], fill=(*glow_rgb, 115))
-    # Engraved occult dagger rune edge
-    gd.line([(int(w * 0.72), int(h * 0.56)), (int(w * 0.94), int(h * 0.63))], fill=(*glow_rgb, 175), width=3)
-    glow = glow.filter(ImageFilter.GaussianBlur(radius=1.5))
-
-    out.alpha_composite(glow)
-    return out
-
-
-COSTUMES = {
-    "hero_ashen_pilgrim.png": (
-        (16, 14, 18), (112, 106, 102), (236, 228, 210), (172, 204, 214),
-    ),
-    "hero_solar_inquisitor.png": (
-        (28, 20, 12), (164, 126, 56), (255, 240, 192), (248, 198, 74),
-    ),
-    "hero_blood_anchorite.png": (
-        (24, 10, 14), (138, 36, 48), (236, 198, 184), (224, 58, 72),
-    ),
-    "hero_astral_atelier.png": (
-        (14, 16, 32), (68, 86, 146), (218, 232, 248), (134, 212, 244),
-    ),
-    "hero_brimstone_penitent.png": (
-        (22, 12, 10), (144, 68, 34), (248, 210, 164), (242, 118, 42),
-    ),
-    "hero_gilded_specter.png": (
-        (18, 24, 24), (104, 138, 124), (242, 246, 234), (146, 234, 194),
-    ),
-}
+    r, g, b, a = out.split()
+    rgb_img = ImageEnhance.Contrast(Image.merge("RGB", (r, g, b))).enhance(1.16)
+    rgb_img = ImageEnhance.Sharpness(rgb_img).enhance(1.25)
+    r, g, b = rgb_img.split()
+    return Image.merge("RGBA", (r, g, b, a))
 
 
 def main() -> None:
     SKINS_DIR.mkdir(parents=True, exist_ok=True)
-    base = extract_hero_base(340)
-    for fname, (sh, mid, hi, glow) in COSTUMES.items():
-        graded = grade_costume(base, sh, mid, hi, glow)
-        graded.save(SKINS_DIR / fname)
-        print(f"Built {fname}: {graded.size}")
+    # Remove old palette-swap files
+    for old in SKINS_DIR.glob("*.png"):
+        if old.name not in HERO_MODELS:
+            old.unlink(missing_ok=True)
+    for out_name, src_name in HERO_MODELS.items():
+        img = extract_hero_model(BRAIN / src_name, 340)
+        img.save(SKINS_DIR / out_name)
+        print(f"Built {out_name}: {img.size}")
 
 
 if __name__ == "__main__":
