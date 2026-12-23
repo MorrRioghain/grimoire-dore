@@ -14,6 +14,7 @@ from src.engine.art_loader import DoreArtAtlas
 from src.fps.customization import CharacterCustomization
 
 _VFX_DIR = Path(__file__).resolve().parents[2] / "assets" / "vfx"
+_FPS_DIR = Path(__file__).resolve().parents[2] / "assets" / "fps"
 
 
 _ENCHANT_COLORS: dict[EnchantmentType, tuple[int, int, int]] = {
@@ -49,6 +50,26 @@ class FPSRenderer:
         self._wall_textures: dict[int, np.ndarray] = self._build_wall_textures()
         self._sky_strip: np.ndarray = self._build_sky_strip()
         self._vfx_sprites: dict[str, pygame.Surface] = self._load_vfx_sprites()
+        self._fps_sprites: dict[str, pygame.Surface] = self._load_fps_sprites()
+
+    def _load_fps_sprites(self) -> dict[str, pygame.Surface]:
+        out: dict[str, pygame.Surface] = {}
+        for key, fname in (
+            ("vm_greatsword", "vm_greatsword.png"),
+            ("vm_dagger", "vm_dagger.png"),
+            ("vm_tome", "vm_tome.png"),
+            ("world_tome", "world_tome.png"),
+        ):
+            p = _FPS_DIR / fname
+            if p.is_file():
+                try:
+                    img = pygame.image.load(str(p))
+                    if pygame.display.get_surface() is not None:
+                        img = img.convert_alpha()
+                    out[key] = img
+                except (pygame.error, OSError):
+                    pass
+        return out
 
     def _load_vfx_sprites(self) -> dict[str, pygame.Surface]:
         out: dict[str, pygame.Surface] = {}
@@ -463,14 +484,26 @@ class FPSRenderer:
                 surface.blit(scaled, dest)
 
             elif kind == "tome":
-                r = max(10, min(46, int(130 / ty)))
-                bob = int(math.sin(time_s * 3.8 + obj.x) * (14 / max(1.0, ty)))
-                cy = horizon_px + int((self.height * 0.12) / ty) + v_shift_px + bob
-                col = PALETTE["solar_gold"] if obj.quest_item else PALETTE["glyph_silver"]
-                pygame.draw.circle(surface, col, (screen_x, cy), r + 6, 2)
-                pygame.draw.rect(surface, PALETTE["ink_deep"], (screen_x - r, cy - int(r * 0.75), r * 2, int(r * 1.5)))
-                pygame.draw.rect(surface, PALETTE["vellum"], (screen_x - r, cy - int(r * 0.75), r * 2, int(r * 1.5)), 2)
-                pygame.draw.line(surface, col, (screen_x, cy - int(r * 0.75)), (screen_x, cy + int(r * 0.75)), 2)
+                bob = int(math.sin(time_s * 3.8 + obj.x) * (16 / max(1.0, ty)))
+                cy = horizon_px + int((self.height * 0.10) / ty) + v_shift_px + bob
+                wtome = self._fps_sprites.get("world_tome")
+                if wtome is not None:
+                    sz = max(24, min(210, int(260 / ty)))
+                    sc = sz / max(1, wtome.get_width())
+                    tw = max(16, int(wtome.get_width() * sc))
+                    th = max(12, int(wtome.get_height() * sc))
+                    # Subtle arcane aura behind the real engraved tome
+                    aura_key = "ember" if obj.quest_item else "quill"
+                    aura = self._vfx_sprites.get(aura_key)
+                    if aura is not None:
+                        arot = pygame.transform.rotozoom(aura, time_s * 45.0, (sz * 1.15) / max(1, aura.get_width()))
+                        surface.blit(arot, arot.get_rect(center=(screen_x, cy)), special_flags=pygame.BLEND_RGB_ADD)
+                    scaled_tome = pygame.transform.smoothscale(wtome, (tw, th))
+                    surface.blit(scaled_tome, scaled_tome.get_rect(center=(screen_x, cy)))
+                else:
+                    r = max(10, min(46, int(130 / ty)))
+                    col = PALETTE["solar_gold"] if obj.quest_item else PALETTE["glyph_silver"]
+                    pygame.draw.circle(surface, col, (screen_x, cy), r + 6, 2)
 
             elif kind == "projectile":
                 sz = max(24, min(220, int(280 / ty)))
@@ -511,92 +544,59 @@ class FPSRenderer:
         ink = custom.ink_color
         enchant_col = _ENCHANT_COLORS.get(world.active_enchantment, PALETTE["parchment"])
 
-        # --- LEFT HAND: Grimoire & Floating Arcane Spell Sigil ---
+        # --- LEFT HAND: Real Engraved Illuminated Grimoire Tome & Floating Spell VFX ---
         cast_p = min(1.0, world.cast_anim_timer / 0.28) if world.cast_anim_timer > 0 else 0.0
-        lx = int(w * 0.17 - bob_x * 0.7 + cast_p * 68)
-        ly = int(h * 0.84 + bob_y - cast_p * 54)
+        lx = int(w * 0.16 - bob_x * 0.7 + cast_p * 74)
+        ly = int(h * 0.85 + bob_y - cast_p * 58)
 
-        # Liturgical robe sleeve (or bare forearm if unclad) + optional iron gauntlet plates
-        sleeve_pts = [(lx - 130, h + 20), (lx - 44, ly - 10), (lx + 38, ly + 22), (lx + 10, h + 20)]
-        pygame.draw.polygon(surface, sleeve, sleeve_pts)
-        pygame.draw.polygon(surface, PALETTE["ink_void"], sleeve_pts, 3)
-        if custom.has_armor:
-            # Iron vambrace cuff
-            pygame.draw.polygon(surface, (112, 108, 106), [(lx - 52, ly + 4), (lx - 40, ly - 14), (lx + 42, ly + 18), (lx + 28, ly + 38)])
-            pygame.draw.polygon(surface, PALETTE["parchment"], [(lx - 52, ly + 4), (lx - 40, ly - 14), (lx + 42, ly + 18), (lx + 28, ly + 38)], 2)
-        elif custom.robe_id != "none":
-            pygame.draw.line(surface, PALETTE["parchment"], (lx - 44, ly - 10), (lx + 38, ly + 22), 4)
+        vm_tome = self._fps_sprites.get("vm_tome")
+        if vm_tome is not None:
+            tome_rot = pygame.transform.rotozoom(vm_tome, -6.0 + cast_p * 12.0, 1.05 + cast_p * 0.12)
+            tome_dest = tome_rot.get_rect(center=(lx + 18, ly - 18))
+            surface.blit(tome_rot, tome_dest)
+            sig_x, sig_y = tome_dest.centerx + int(cast_p * 24), tome_dest.top - 22 - int(cast_p * 24)
+        else:
+            book_r = pygame.Rect(lx - 48, ly - 68, 108, 66)
+            pygame.draw.rect(surface, PALETTE["ink_deep"], book_r)
+            pygame.draw.rect(surface, PALETTE["parchment"], book_r, 2)
+            sig_x, sig_y = book_r.centerx + int(cast_p * 28), book_r.top - 40 - int(cast_p * 24)
 
-        # Open Engraved Grimoire held in left palm
-        book_r = pygame.Rect(lx - 48, ly - 68, 108, 66)
-        pygame.draw.rect(surface, PALETTE["ink_deep"], book_r)
-        pygame.draw.rect(surface, PALETTE["parchment"], book_r, 2)
-        pygame.draw.line(surface, PALETTE["solar_gold"], (book_r.centerx, book_r.top), (book_r.centerx, book_r.bottom), 2)
-        for line_i in range(4):
-            gy = book_r.top + 12 + line_i * 12
-            pygame.draw.line(surface, PALETTE["ash_light"], (book_r.left + 10, gy), (book_r.centerx - 8, gy), 1)
-            pygame.draw.line(surface, PALETTE["ash_light"], (book_r.centerx + 8, gy), (book_r.right - 10, gy), 1)
-
-        # Levitating engraved spell vortex/flare above Grimoire (using real VFX sprite!)
-        sig_x, sig_y = book_r.centerx + int(cast_p * 28), book_r.top - 40 - int(cast_p * 24)
+        # Levitating engraved spell vortex/flare above Grimoire
         eq = world.equipped_spell
         vfx_key = "gale" if eq == SpellId.GALE_SIGIL else ("bramble" if eq == SpellId.IRON_BRAMBLE else ("ember" if eq == SpellId.SUMMON_SUN else ("abyss" if eq == SpellId.SUMMON_MONSTROSITY else "quill")))
         hand_vfx = self._vfx_sprites.get(vfx_key)
         if hand_vfx is not None:
-            sc = 0.56 + cast_p * 0.45 + math.sin(time_s * 5.0) * 0.04
+            sc = 0.62 + cast_p * 0.50 + math.sin(time_s * 5.0) * 0.04
             rot = pygame.transform.rotozoom(hand_vfx, time_s * 75.0, sc)
             surface.blit(rot, rot.get_rect(center=(sig_x, sig_y)), special_flags=pygame.BLEND_RGB_ADD)
             surface.blit(rot, rot.get_rect(center=(sig_x, sig_y)))
 
-        # --- RIGHT HAND: Enchanted Relic Dagger or Cathedral Greatsword ---
+        # --- RIGHT HAND: Real Engraved Relic Dagger or Cathedral Executioner Greatsword ---
         swing_p = min(1.0, world.swing_anim_timer / 0.24) if world.swing_anim_timer > 0 else 0.0
         swing_arc = math.sin(swing_p * math.pi)
-        rx = int(w * 0.80 + bob_x - swing_arc * 240)
-        ry = int(h * 0.84 + bob_y - swing_arc * 95)
-
-        # Right liturgical sleeve / bare forearm + optional iron gauntlet
-        rsleeve = [(rx + 150, h + 20), (rx + 56, ry - 12), (rx - 32, ry + 26), (rx + 10, h + 20)]
-        pygame.draw.polygon(surface, sleeve, rsleeve)
-        pygame.draw.polygon(surface, PALETTE["ink_void"], rsleeve, 3)
-        if custom.has_armor:
-            pygame.draw.polygon(surface, (112, 108, 106), [(rx + 60, ry + 6), (rx + 52, ry - 14), (rx - 34, ry + 24), (rx - 22, ry + 42)])
-            pygame.draw.polygon(surface, PALETTE["parchment"], [(rx + 60, ry + 6), (rx + 52, ry - 14), (rx - 34, ry + 24), (rx - 22, ry + 42)], 2)
-        elif custom.robe_id != "none":
-            pygame.draw.line(surface, PALETTE["parchment"], (rx + 56, ry - 12), (rx - 32, ry + 26), 4)
-
         is_great = world.active_weapon == WeaponType.GREATSWORD
-        blade_len = 290 if is_great else 185
-        blade_w = 24 if is_great else 13
-        tip_x = rx - int((110 if is_great else 75) + swing_arc * 180)
-        tip_y = ry - int(blade_len - swing_arc * 70)
+        vm_key = "vm_greatsword" if is_great else "vm_dagger"
+        vm_weapon = self._fps_sprites.get(vm_key)
 
-        # Crossguard & pommel
-        pygame.draw.line(surface, PALETTE["solar_gold"], (rx - 30, ry - 8), (rx + 32, ry + 14), 7 if is_great else 5)
-        pygame.draw.line(surface, PALETTE["ink_void"], (rx - 30, ry - 8), (rx + 32, ry + 14), 2)
+        rx = int(w * 0.80 + bob_x - swing_arc * 260)
+        ry = int(h * 0.82 + bob_y - swing_arc * 95)
 
-        # Engraved metallic blade polygon
-        dx, dy = tip_x - rx, tip_y - ry
-        length = max(1.0, math.hypot(dx, dy))
-        nx, ny = -dy / length, dx / length
-        blade_poly = [
-            (rx + int(nx * blade_w * 0.6), ry + int(ny * blade_w * 0.6)),
-            (tip_x, tip_y),
-            (rx - int(nx * blade_w * 0.6), ry - int(ny * blade_w * 0.6)),
-        ]
-        pygame.draw.polygon(surface, PALETTE["stone_mid"], blade_poly)
-        pygame.draw.polygon(surface, PALETTE["vellum"], blade_poly, 2)
-        pygame.draw.line(surface, enchant_col, (rx, ry), (tip_x, tip_y), 3 if world.active_enchantment != EnchantmentType.NONE else 1)
+        if vm_weapon is not None:
+            rot_deg = swing_arc * 48.0 + math.sin(time_s * 3.0) * 1.8
+            w_surf = pygame.transform.rotozoom(vm_weapon, rot_deg, 1.05 if is_great else 1.0)
+            w_dest = w_surf.get_rect(center=(rx, ry - (48 if is_great else 18)))
+            surface.blit(w_surf, w_dest)
 
-        # Animated enchantment VFX licking along the blade (Ember flame / Blink spark / Gravity void / Aether quill)
-        if world.active_enchantment != EnchantmentType.NONE:
-            ekey = "ember" if world.active_enchantment == EnchantmentType.EMBER else ("abyss" if world.active_enchantment == EnchantmentType.GRAVITY else "quill")
-            espr = self._vfx_sprites.get(ekey)
-            if espr is not None:
-                for frac in (0.45, 0.78):
-                    ex = int(rx + dx * frac + math.sin(time_s * 12.0 + frac * 6) * 5)
-                    ey = int(ry + dy * frac + math.cos(time_s * 10.0 + frac * 6) * 5)
-                    erot = pygame.transform.rotozoom(espr, time_s * 110.0 + frac * 90.0, 0.34 if is_great else 0.24)
-                    surface.blit(erot, erot.get_rect(center=(ex, ey)), special_flags=pygame.BLEND_RGB_ADD)
+            # Animated enchantment VFX licking along the real blade
+            if world.active_enchantment != EnchantmentType.NONE:
+                ekey = "ember" if world.active_enchantment == EnchantmentType.EMBER else ("abyss" if world.active_enchantment == EnchantmentType.GRAVITY else "quill")
+                espr = self._vfx_sprites.get(ekey)
+                if espr is not None:
+                    for fx, fy in ((0.28, 0.24), (0.48, 0.44)):
+                        ex = int(w_dest.left + w_dest.width * fx + math.sin(time_s * 12.0 + fx * 8) * 5)
+                        ey = int(w_dest.top + w_dest.height * fy + math.cos(time_s * 10.0 + fy * 8) * 5)
+                        erot = pygame.transform.rotozoom(espr, time_s * 110.0 + fx * 120.0, 0.36 if is_great else 0.26)
+                        surface.blit(erot, erot.get_rect(center=(ex, ey)), special_flags=pygame.BLEND_RGB_ADD)
 
         # Sweeping enchanted slash crescent across center of screen during attack
         if swing_p > 0.05:
