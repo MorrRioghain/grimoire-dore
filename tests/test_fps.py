@@ -75,3 +75,51 @@ def test_fps_game_headless_render_and_customization_screen():
         game.step(1.0 / 60.0)
         game.render()
     pygame.quit()
+
+
+def test_ultrakill_mechanics_and_isaac_synergies():
+    from src.fps.arena_world import ArenaProjectile
+    from src.fps.isaac_items import RELIC_CATALOG
+
+    quests = QuestSystem()
+    world = ArenaWorld(quests)
+
+    # Isaac Relics stack cleanly
+    world.collect_relic(RELIC_CATALOG["inner_eye"])
+    world.collect_relic(RELIC_CATALOG["spoon_bender"])
+    world.collect_relic(RELIC_CATALOG["ipecac_phial"])
+    assert world.synergy.shot_count == 3
+    assert world.synergy.homing is True
+    assert world.synergy.explosive is True
+    assert world.item_banner is not None
+
+    # Cast triple homing explosive shot
+    assert world.cast_equipped_spell((180, 210, 220))
+    assert len(world.projectiles) >= 3
+    assert all(p.homing and p.explosive for p in world.projectiles)
+
+    # Brimstone Chalice fires instant piercing crimson blood-laser
+    world.collect_relic(RELIC_CATALOG["brimstone_chalice"])
+    world.spell_cooldowns[SpellId.LUMINOUS_QUILL] = 0.0
+    world.mana = 100.0
+    assert world.cast_equipped_spell((220, 40, 50))
+    assert len(world.active_beams) >= 1
+
+    # ULTRAKILL Projectile Parry reflects enemy bolt, heals HP, and boosts Style Meter!
+    world.hp = 60.0
+    bolt = ArenaProjectile(world.player_x, world.player_y - 1.0, 0.0, 5.0, 15.0, 0.25, 2.0, "enemy", (200, 30, 40))
+    world.projectiles.append(bolt)
+    world.melee_attack()
+    assert bolt.source == "player"
+    assert bolt.parried is True
+    assert world.hp > 60.0
+    assert world.style.points >= 250.0
+
+    # ULTRAKILL Airborne Ground-Slam triggers shockwave explosion
+    world.player_z = 2.0
+    world.move_player(0.0, 0.0, jump=False, dash=False, dt=0.05, slide_or_slam=True)
+    assert world.is_slamming is True
+    for _ in range(12):
+        world.move_player(0.0, 0.0, jump=False, dash=False, dt=0.05, slide_or_slam=False)
+    assert not world.is_slamming
+    assert len(world.explosions) >= 1

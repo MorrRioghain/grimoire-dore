@@ -174,6 +174,7 @@ class FPSGame:
         strafe = (1.0 if keys[pygame.K_d] else 0.0) - (1.0 if keys[pygame.K_a] else 0.0)
         jump = bool(keys[pygame.K_SPACE])
         dash = bool(keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT])
+        slide_or_slam = bool(keys[pygame.K_LCTRL] or keys[pygame.K_RCTRL])
 
         # Keyboard turn fallback (Left/Right arrows) + smooth mouse look
         turn = (1.0 if keys[pygame.K_RIGHT] else 0.0) - (1.0 if keys[pygame.K_LEFT] else 0.0)
@@ -183,7 +184,7 @@ class FPSGame:
             self.world.player_yaw += mx * 0.0028
             self.world.player_pitch = max(-0.45, min(0.45, self.world.player_pitch - my * 0.0022))
 
-        self.world.move_player(forward, strafe, jump, dash, dt)
+        self.world.move_player(forward, strafe, jump, dash, dt, slide_or_slam=slide_or_slam)
         self.world.update(dt)
 
     def _draw_hud(self) -> None:
@@ -241,7 +242,42 @@ class FPSGame:
         )
         self.screen.blit(loadout, (tx, 92))
 
-        # Top-Right: 3D Arena Minimap
+        # Isaac Relic Inventory Strip + Live Synergy Stats under top-left HUD
+        syn = self.world.synergy
+        tags = [f"DMG x{syn.damage_mult:.1f}", f"SHOTS {syn.shot_count}"]
+        if syn.brimstone:
+            tags.append("BRIMSTONE")
+        if syn.homing:
+            tags.append("HOMING")
+        if syn.explosive:
+            tags.append("EXPLOSIVE")
+        if syn.orbiting:
+            tags.append("ORBIT")
+        syn_surf = self._font_sm.render(" | ".join(tags), True, PALETTE["solar_gold"])
+        pygame.draw.rect(self.screen, (16, 14, 18), (18, 132, max(220, syn_surf.get_width() + 18), 24))
+        pygame.draw.rect(self.screen, PALETTE["slate_etch"], (18, 132, max(220, syn_surf.get_width() + 18), 24), 1)
+        self.screen.blit(syn_surf, (26, 136))
+
+        for r_idx, rel in enumerate(self.world.relics[:8]):
+            rx_i = 24 + r_idx * 30
+            pygame.draw.circle(self.screen, rel.color, (rx_i + 10, 172), 10)
+            pygame.draw.circle(self.screen, PALETTE["vellum"], (rx_i + 10, 172), 10, 1)
+
+        # Top-Center Layer Title + Binding of Isaac Relic Banner
+        layer_s = self._font_sm.render(self.world.layer_title, True, PALETTE["parchment"])
+        self.screen.blit(layer_s, (w // 2 - layer_s.get_width() // 2, 10))
+        if self.world.item_banner is not None:
+            b_title, b_sub, _ = self.world.item_banner
+            bt = self._font_lg.render(b_title, True, PALETTE["solar_gold"])
+            bs = self._font_sm.render(b_sub, True, PALETTE["vellum"])
+            bw = max(bt.get_width(), bs.get_width()) + 48
+            br = pygame.Rect(w // 2 - bw // 2, 118, bw, 62)
+            pygame.draw.rect(self.screen, (16, 14, 18), br)
+            pygame.draw.rect(self.screen, PALETTE["solar_gold"], br, 2)
+            self.screen.blit(bt, (br.centerx - bt.get_width() // 2, br.top + 8))
+            self.screen.blit(bs, (br.centerx - bs.get_width() // 2, br.top + 38))
+
+        # Top-Right: 3D Arena Minimap + ULTRAKILL Style Meter beneath it!
         cell = 8
         mw = self.world.w * cell
         mh = self.world.h * cell
@@ -253,6 +289,9 @@ class FPSGame:
             for gx in range(self.world.w):
                 if self.world.grid[gy, gx] > 0:
                     pygame.draw.rect(self.screen, PALETTE["slate_etch"], (mx0 + gx * cell, my0 + gy * cell, cell, cell))
+        for ped in self.world.pedestals:
+            if not ped.collected:
+                pygame.draw.rect(self.screen, ped.relic.color, (mx0 + int(ped.x * cell) - 2, my0 + int(ped.y * cell) - 2, 5, 5))
         for t in self.world.tomes:
             if not t.collected:
                 pygame.draw.circle(self.screen, PALETTE["solar_gold"], (mx0 + int(t.x * cell), my0 + int(t.y * cell)), 3)
@@ -270,6 +309,19 @@ class FPSGame:
             (px_m + int(math.cos(self.world.player_yaw) * 10), py_m + int(math.sin(self.world.player_yaw) * 10)),
             2,
         )
+
+        # ULTRAKILL Style Meter Panel right below the minimap
+        rank_name, rank_col, rank_frac = self.world.style.rank_info
+        st_r = pygame.Rect(mx0 - 4, my0 + mh + 12, mw + 8, 128)
+        pygame.draw.rect(self.screen, (16, 14, 18), st_r)
+        pygame.draw.rect(self.screen, rank_col, st_r, 2)
+        rk_s = self._font_lg.render(rank_name, True, rank_col)
+        self.screen.blit(rk_s, (st_r.centerx - rk_s.get_width() // 2, st_r.top + 6))
+        pygame.draw.rect(self.screen, PALETTE["ink_void"], (st_r.left + 8, st_r.top + 38, st_r.width - 16, 8))
+        pygame.draw.rect(self.screen, rank_col, (st_r.left + 8, st_r.top + 38, int((st_r.width - 16) * rank_frac), 8))
+        for f_idx, (ftxt, _) in enumerate(self.world.style.feed[:4]):
+            fs = self._font_sm.render(ftxt, True, PALETTE["parchment"])
+            self.screen.blit(fs, (st_r.left + 8, st_r.top + 52 + f_idx * 18))
 
         # Bottom-Center: Spell Hotbar (1-6)
         slot_w, slot_h, gap = 82, 54, 8
@@ -299,7 +351,7 @@ class FPSGame:
 
         # Bottom controls hint
         hint = self._font_sm.render(
-            "WASD Move | Mouse Look | LMB Strike | RMB Cast | Shift Dash | Space Jump | 1-6 Spells | C Customize | Tab Quests",
+            "WASD Move | Ctrl Slide/Slam | LMB Strike/Parry | RMB Cast | Shift Dash | Space Jump | 1-6 Spells | C Wardrobe",
             True,
             PALETTE["ash_light"],
         )

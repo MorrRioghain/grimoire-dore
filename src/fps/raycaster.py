@@ -48,7 +48,8 @@ class FPSRenderer:
         # Load 64x64 NumPy wall textures from Gustave Dore atlas
         self._tex_size = 64
         self._wall_textures: dict[int, np.ndarray] = self._build_wall_textures()
-        self._sky_strip: np.ndarray = self._build_sky_strip()
+        self._sky_strips: dict[str, np.ndarray] = {}
+        self._sky_strip: np.ndarray = self._get_sky_strip("nave_of_ash")
         self._vfx_sprites: dict[str, pygame.Surface] = self._load_vfx_sprites()
         self._fps_sprites: dict[str, pygame.Surface] = self._load_fps_sprites()
 
@@ -115,13 +116,15 @@ class FPSRenderer:
             5: self._surf_to_tex(self.atlas.get_prop("iron_gate"), PALETTE["ink_deep"]),
         }
 
-    def _build_sky_strip(self) -> np.ndarray:
-        """Create a panoramic 360-degree Dore cathedral sky texture (width = rw*4, height = rh)."""
-        plate = self.atlas.get_zone_plate("nave_of_ash")
+    def _get_sky_strip(self, zone_id: str) -> np.ndarray:
+        if zone_id in self._sky_strips:
+            return self._sky_strips[zone_id]
+        plate = self.atlas.get_zone_plate(zone_id)
         sw = self.rw * 4
         if plate is None:
             sky = np.zeros((sw, self.rh, 3), dtype=np.uint8)
             sky[:, :] = PALETTE["ink_deep"]
+            self._sky_strips[zone_id] = sky
             return sky
         half_w = self.rw * 2
         rgb_plate = pygame.Surface(plate.get_size())
@@ -131,7 +134,9 @@ class FPSRenderer:
         full = pygame.Surface((sw, self.rh))
         full.blit(p1, (0, 0))
         full.blit(p2, (half_w, 0))
-        return pygame.surfarray.array3d(full).astype(np.uint8)
+        arr = pygame.surfarray.array3d(full).astype(np.uint8)
+        self._sky_strips[zone_id] = arr
+        return arr
 
     def render_world(
         self,
@@ -143,7 +148,8 @@ class FPSRenderer:
         """Raytrace 3D walls, sky/floor, chiaroscuro fog, and Z-buffered billboards."""
         px = float(world.player_x)
         py = float(world.player_y)
-        pz = float(world.player_z)
+        slide_drop = -0.32 if getattr(world, "is_sliding", False) else 0.0
+        pz = float(world.player_z) + slide_drop
         yaw = float(world.player_yaw)
         pitch = float(world.player_pitch)
 
@@ -156,11 +162,12 @@ class FPSRenderer:
         horizon = int(self.rh * 0.5 + pitch * (self.rh * 0.38) + pz * 32.0)
         horizon_clamped = max(1, min(self.rh - 1, horizon))
 
-        # 1. Sky panoramic strip + engraved stone floor gradient
-        sky_w = self._sky_strip.shape[0]
+        # 1. Zone-specific panoramic Dore cathedral sky strip + engraved stone floor gradient
+        sky_strip = self._get_sky_strip(getattr(world, "zone_id", "nave_of_ash"))
+        sky_w = sky_strip.shape[0]
         sky_shift = int(((yaw % math.tau) / math.tau) * sky_w)
         sky_cols = (np.arange(self.rw) + sky_shift) % sky_w
-        self._fb[:, :horizon_clamped, :] = self._sky_strip[sky_cols, :horizon_clamped, :]
+        self._fb[:, :horizon_clamped, :] = sky_strip[sky_cols, :horizon_clamped, :]
 
         # Floor chiaroscuro gradient (dark ink at horizon -> weathered flagstone near feet)
         floor_rows = self.rh - horizon_clamped
@@ -232,11 +239,16 @@ class FPSRenderer:
         wall_x = wall_x - np.floor(wall_x)
         tex_x = np.clip((wall_x * self._tex_size).astype(np.int32), 0, self._tex_size - 1)
 
-        line_h = (self.rh / perp_dist).astype(np.int32)
+        # Multi-elevation cathedral wall heights (ULTRAKILL architectural verticality!)
+        height_mult = np.where(wall_id == 2, 1.55, np.where(wall_id == 1, 1.25, 0.95)).astype(np.float32)
+        base_line_h = (self.rh / perp_dist)
+        line_h = (base_line_h * height_mult).astype(np.int32)
         v_shift = int(pz * 36.0)
-        draw_start = np.clip(horizon - line_h // 2 + v_shift, 0, self.rh)
-        draw_end = np.clip(horizon + line_h // 2 + v_shift, 0, self.rh)
-        raw_start = horizon - line_h // 2 + v_shift
+        # Anchor wall bottoms on the cathedral floor while letting spires tower upward!
+        floor_y = (horizon + (base_line_h * 0.5).astype(np.int32) + v_shift)
+        raw_start = floor_y - line_h
+        draw_start = np.clip(raw_start, 0, self.rh)
+        draw_end = np.clip(floor_y, 0, self.rh)
 
         # Shade factor per column (chiaroscuro fog + side contrast)
         fog = np.exp(-perp_dist * fog_strength) * ambient_boost
@@ -347,6 +359,19 @@ class FPSRenderer:
                 rot.set_alpha(int(235 * p))
                 surface.blit(rot, rot.get_rect(center=(int(w * 0.34), int(h * 0.56))), special_flags=pygame.BLEND_RGB_ADD)
 
+        # Brimstone Chalice Crimson Blood-Laser Beam!
+        for beam in getattr(world, "active_beams", []):
+            p = beam.remaining / max(0.01, beam.max_life)
+            thick = max(6, int(44 * p))
+            cx, cy = w // 2, h // 2
+            pygame.draw.line(surface, (180, 22, 38), (int(w * 0.24), int(h * 0.72)), (cx, cy), thick + 16)
+            pygame.draw.line(surface, beam.color, (int(w * 0.24), int(h * 0.72)), (cx, cy), thick)
+            pygame.draw.line(surface, PALETTE["solar_white"], (int(w * 0.24), int(h * 0.72)), (cx, cy), max(2, thick // 3))
+            espr = self._vfx_sprites.get("abyss")
+            if espr is not None:
+                rot = pygame.transform.rotozoom(espr, time_s * 300.0, 1.3 * p)
+                surface.blit(rot, rot.get_rect(center=(cx, cy)), special_flags=pygame.BLEND_RGB_ADD)
+
         # Colossal crimson abyssal tendrils lashing screen edges during Abyssus
         if world.active_monstrosity is not None:
             bramble = self._vfx_sprites.get("bramble")
@@ -448,6 +473,18 @@ class FPSRenderer:
             if not t.collected:
                 d2 = (t.x - px) ** 2 + (t.y - py) ** 2
                 items.append((d2, "tome", t))
+        for ped in getattr(world, "pedestals", []):
+            if not ped.collected:
+                d2 = (ped.x - px) ** 2 + (ped.y - py) ** 2
+                items.append((d2, "pedestal", ped))
+        for jx, jy in getattr(world, "jump_pads", []):
+            d2 = (jx - px) ** 2 + (jy - py) ** 2
+            items.append((d2, "jump_pad", {"x": jx, "y": jy}))
+        if getattr(world, "descent_gate", None) is not None:
+            gx, gy = world.descent_gate
+            items.append(((gx - px) ** 2 + (gy - py) ** 2, "descent_gate", {"x": gx, "y": gy}))
+        for ex in getattr(world, "explosions", []):
+            items.append(((ex.x - px) ** 2 + (ex.y - py) ** 2, "explosion", ex))
         for prop in world.props:
             d2 = (prop["x"] - px) ** 2 + (prop["y"] - py) ** 2
             items.append((d2, "prop", prop))
@@ -488,7 +525,7 @@ class FPSRenderer:
                 fog_v = max(55, min(255, int(255 * math.exp(-ty * 0.11))))
                 if fog_v < 245:
                     scaled.fill((fog_v, fog_v, fog_v, 255), special_flags=pygame.BLEND_RGBA_MULT)
-                foot_y = horizon_px + int((self.height * 0.5) / ty) + v_shift_px
+                foot_y = horizon_px + int((self.height * 0.5) / ty) + v_shift_px - int((getattr(obj, "z", 0.0) * 140.0) / ty)
                 dest = scaled.get_rect(midbottom=(screen_x, foot_y + bob))
                 surface.blit(scaled, dest)
 
@@ -539,8 +576,63 @@ class FPSRenderer:
                     col = PALETTE["solar_gold"] if obj.quest_item else PALETTE["glyph_silver"]
                     pygame.draw.circle(surface, col, (screen_x, cy), r + 6, 2)
 
+            elif kind == "pedestal":
+                # Binding of Isaac Engraved Treasure Pedestal + Glowing Floating Relic!
+                foot_y = horizon_px + int((self.height * 0.5) / ty) + v_shift_px
+                pw = max(18, min(120, int(130 / ty)))
+                ph = max(18, min(110, int(115 / ty)))
+                ped_r = pygame.Rect(screen_x - pw // 2, foot_y - ph, pw, ph)
+                pygame.draw.rect(surface, PALETTE["charcoal"], ped_r)
+                pygame.draw.rect(surface, PALETTE["parchment"], ped_r, 2)
+                pygame.draw.line(surface, obj.relic.color, (ped_r.left + 4, ped_r.top + 4), (ped_r.right - 4, ped_r.top + 4), 2)
+                bob = int(math.sin(time_s * 4.2 + obj.x) * (14 / max(1.0, ty)))
+                ry = ped_r.top - max(12, int(42 / ty)) + bob
+                rr = max(8, min(42, int(46 / ty)))
+                aura = self._vfx_sprites.get("ember" if obj.relic.brimstone or obj.relic.explosive else "quill")
+                if aura is not None:
+                    ar = pygame.transform.rotozoom(aura, time_s * 85.0, (rr * 2.8) / max(1, aura.get_width()))
+                    surface.blit(ar, ar.get_rect(center=(screen_x, ry)), special_flags=pygame.BLEND_RGB_ADD)
+                pygame.draw.circle(surface, obj.relic.color, (screen_x, ry), rr)
+                pygame.draw.circle(surface, PALETTE["solar_white"], (screen_x, ry), max(3, rr // 2))
+                pygame.draw.circle(surface, PALETTE["ink_void"], (screen_x, ry), rr + 2, 2)
+
+            elif kind == "jump_pad":
+                foot_y = horizon_px + int((self.height * 0.5) / ty) + v_shift_px
+                pw = max(24, min(180, int(190 / ty)))
+                ph = max(8, min(44, int(42 / ty)))
+                pygame.draw.ellipse(surface, PALETTE["ink_deep"], (screen_x - pw // 2, foot_y - ph // 2, pw, ph))
+                pygame.draw.ellipse(surface, PALETTE["glyph_silver"], (screen_x - pw // 2, foot_y - ph // 2, pw, ph), 2)
+                # Rising chevron wind lines
+                lift = int((time_s * 45.0) % max(12, int(60 / ty)))
+                pygame.draw.line(surface, PALETTE["solar_white"], (screen_x - pw // 4, foot_y - lift), (screen_x, foot_y - lift - max(6, int(18 / ty))), 2)
+                pygame.draw.line(surface, PALETTE["solar_white"], (screen_x + pw // 4, foot_y - lift), (screen_x, foot_y - lift - max(6, int(18 / ty))), 2)
+
+            elif kind == "descent_gate":
+                arch = self.atlas.get_prop("portal_arch")
+                foot_y = horizon_px + int((self.height * 0.5) / ty) + v_shift_px
+                if arch is not None:
+                    sh = max(40, min(self.height, int((self.height / ty) * 1.1)))
+                    sw = max(24, int(sh * (arch.get_width() / max(1, arch.get_height()))))
+                    sc = pygame.transform.smoothscale(arch, (sw, sh))
+                    surface.blit(sc, sc.get_rect(midbottom=(screen_x, foot_y)))
+                aura = self._vfx_sprites.get("ember")
+                if aura is not None:
+                    ar = pygame.transform.rotozoom(aura, -time_s * 60.0, max(0.3, 1.5 / ty))
+                    surface.blit(ar, ar.get_rect(center=(screen_x, foot_y - int(160 / ty))), special_flags=pygame.BLEND_RGB_ADD)
+
+            elif kind == "explosion":
+                p = obj.remaining / max(0.01, obj.max_life)
+                sz = max(36, min(420, int((480 * (1.25 - p * 0.6)) / ty)))
+                cy = horizon_px + v_shift_px
+                espr = self._vfx_sprites.get("ember")
+                if espr is not None:
+                    rot = pygame.transform.rotozoom(espr, time_s * 180.0, sz / max(1, espr.get_width()))
+                    rot.set_alpha(int(240 * p))
+                    surface.blit(rot, rot.get_rect(center=(screen_x, cy)), special_flags=pygame.BLEND_RGB_ADD)
+
             elif kind == "projectile":
-                sz = max(24, min(220, int(280 / ty)))
+                p_scale = float(getattr(obj, "scale", 1.0))
+                sz = max(24, min(280, int((280 * p_scale) / ty)))
                 cy = horizon_px + v_shift_px
                 # Choose rich engraved VFX sprite by spell type (no plain circles!)
                 vfx_key = "abyss" if obj.source == "enemy" else "quill"
