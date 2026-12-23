@@ -280,9 +280,15 @@ class FPSGame:
         self.screen.blit(syn_surf, (26, 136))
 
         for r_idx, rel in enumerate(self.world.relics[:8]):
-            rx_i = 24 + r_idx * 30
-            pygame.draw.circle(self.screen, rel.color, (rx_i + 10, 172), 10)
-            pygame.draw.circle(self.screen, PALETTE["vellum"], (rx_i + 10, 172), 10, 1)
+            rx_i = 20 + r_idx * 34
+            box = pygame.Rect(rx_i, 160, 30, 30)
+            pygame.draw.rect(self.screen, (18, 16, 20), box)
+            pygame.draw.rect(self.screen, rel.color, box, 1)
+            ispr = self.renderer._item_sprites.get(rel.id)
+            if ispr is not None:
+                self.screen.blit(pygame.transform.smoothscale(ispr, (26, 26)), (rx_i + 2, 162))
+            else:
+                pygame.draw.circle(self.screen, rel.color, box.center, 8)
 
         # Top-Center Layer Title + Binding of Isaac Relic Banner
         layer_s = self._font_sm.render(self.world.layer_title, True, PALETTE["parchment"])

@@ -116,7 +116,7 @@ class Mesh3D:
 
 
 class MeshyModelBank:
-    """Caches 8-angle 3D turntables for any Tencent Hunyuan3D (.glb) or .obj models in assets/models/."""
+    """Loads pre-baked 16-angle Tencent Hunyuan3D-2 turntables (assets/models/baked/) or .obj/.glb meshes."""
 
     def __init__(self, models_dir: Path | None = None) -> None:
         self.models_dir = models_dir or _MODELS_DIR
@@ -124,9 +124,30 @@ class MeshyModelBank:
         self._load_available()
 
     def _load_available(self) -> None:
+        baked_dir = self.models_dir / "baked"
+        if baked_dir.is_dir():
+            groups: dict[str, list[Path]] = {}
+            for png in sorted(baked_dir.glob("*_*.png")):
+                stem = png.stem
+                if "_" in stem:
+                    kind = stem.rsplit("_", 1)[0].lower()
+                    groups.setdefault(kind, []).append(png)
+            for kind, paths in groups.items():
+                frames: list[pygame.Surface] = []
+                for p in paths:
+                    try:
+                        img = pygame.image.load(str(p))
+                        if pygame.display.get_surface() is not None:
+                            img = img.convert_alpha()
+                        frames.append(img)
+                    except (pygame.error, OSError):
+                        pass
+                if frames:
+                    self._turntables[kind] = frames
+
         if not self.models_dir.is_dir():
             return
-        for pattern in ("*.glb", "*.gltf", "*.obj"):
+        for pattern in ("*.obj",):
             for mesh_path in self.models_dir.glob(pattern):
                 key = mesh_path.stem.lower()
                 if key in self._turntables:
@@ -141,5 +162,6 @@ class MeshyModelBank:
         views = self._turntables.get(kind.lower())
         if not views:
             return None
-        idx = int(round((rel_angle % math.tau) / (math.tau / 8.0))) % 8
+        n = len(views)
+        idx = int(round((rel_angle % math.tau) / (math.tau / n))) % n
         return views[idx]

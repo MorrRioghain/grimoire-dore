@@ -18,29 +18,103 @@ from src.magic.quests import QuestSystem
 from src.magic.spells import SPELL_CATALOG
 
 
-# 20x20 Open Multi-Elevation Cathedral Arena (wide sightlines for readable ULTRAKILL combat!)
-ARENA_LAYOUT = [
-    "11111111111111111111",
-    "13000044000044000031",
-    "10000000000000000001",
-    "10020000000000002001",
-    "14000000000000000041",
-    "14000000000000000041",
-    "10000020000002000001",
-    "10000000000000000001",
-    "10000000000000000001",
-    "10200000000000000201",
-    "10000000000000000001",
-    "10000000000000000001",
-    "10000020000002000001",
-    "10000000000000000001",
-    "13000000000000000031",
-    "13000000000000000031",
-    "10020000000000002001",
-    "10000000000000000001",
-    "13000033000033000031",
-    "11111111111111111111",
+# 4 Distinct Closed Gothic Dungeon Layouts (real architectural variety per layer!)
+# 0=open, 1=ashlar stone, 2=fluted pillar, 3=ossuary skull wall, 4=scriptorium bookshelf, 5=iron gate
+LAYER_LAYOUTS: list[list[str]] = [
+    # Layer I: Nave of Ash — Vaulted pillared cathedral hall with side cloister aisles & gated alcoves
+    [
+        "11111111111111111111",
+        "13000011000011000031",
+        "10000000000000000001",
+        "10020000000000002001",
+        "13000005000050000031",
+        "13002000000000020031",
+        "10000000000000000001",
+        "10200020000002000201",
+        "10000000000000000001",
+        "11100000000000000111",
+        "10000000000000000001",
+        "10200020000002000201",
+        "10000000000000000001",
+        "13002000000000020031",
+        "13000005000050000031",
+        "10020000000000002001",
+        "10000000000000000001",
+        "10000000000000000001",
+        "13000033000033000031",
+        "11111111111111111111",
+    ],
+    # Layer II: Sunken Scriptorium — Labyrinthine chained-bookshelf stacks & archive corridors
+    [
+        "11111111111111111111",
+        "14400004400440000441",
+        "14000000000000000041",
+        "10044004000040044001",
+        "10040000000000004001",
+        "10000020000002000001",
+        "14000000044000000041",
+        "14044000000000044041",
+        "10000005000050000001",
+        "10000000000000000001",
+        "10000000000000000001",
+        "10000005000050000001",
+        "14044000000000044041",
+        "14000000044000000041",
+        "10000020000002000001",
+        "10040000000000004001",
+        "10044000000000044001",
+        "14000000000000000041",
+        "14400004400440000441",
+        "11111111111111111111",
+    ],
+    # Layer III: Belfry Catacombs — Concentric octagonal stone rings & ambush buttresses
+    [
+        "11111111111111111111",
+        "11100000000000000111",
+        "11000200000000200011",
+        "10001110000001110001",
+        "10010000000000001001",
+        "10010002000020001001",
+        "10000000000000000001",
+        "10200050000005000201",
+        "10000000000000000001",
+        "10000000022000000001",
+        "10000000000000000001",
+        "10200050000005000201",
+        "10000000000000000001",
+        "10010002000020001001",
+        "10010000000000001001",
+        "10001110000001110001",
+        "11000000000000000011",
+        "11000000000000000011",
+        "11100000000000000111",
+        "11111111111111111111",
+    ],
+    # Layer IV: Abyssal Ossuary — Skull-walled bone crypts & iron-barred relic cells
+    [
+        "11111111111111111111",
+        "13330003300330003331",
+        "13000000000000000031",
+        "13055000000000055031",
+        "10050003000030005001",
+        "10000000000000000001",
+        "13003000055000030031",
+        "13000000000000000031",
+        "13300020000002000331",
+        "10000000000000000001",
+        "10000000000000000001",
+        "13300020000002000331",
+        "13000000000000000031",
+        "13003000055000030031",
+        "10000000000000000001",
+        "10050000000000005001",
+        "13055000000000055031",
+        "13000000000000000031",
+        "13330003300330003331",
+        "11111111111111111111",
+    ],
 ]
+ARENA_LAYOUT = LAYER_LAYOUTS[0]
 
 LAYERS: list[tuple[str, str]] = [
     ("nave_of_ash", "LAYER I — NAVE OF ASH"),
@@ -259,12 +333,6 @@ class ArenaWorld:
         self.active_beams: list[ActiveBeam] = []
         self.explosions: list[ExplosionBurst] = []
 
-        # Jump Pads (ULTRAKILL vertical launch sigils)
-        self.jump_pads: list[tuple[float, float]] = [
-            (4.5, 14.5), (15.5, 14.5),
-            (4.5, 5.5), (15.5, 5.5),
-            (10.0, 10.0),
-        ]
         self.descent_gate: Optional[tuple[float, float]] = None
 
         self.projectiles: list[ArenaProjectile] = []
@@ -305,6 +373,8 @@ class ArenaWorld:
 
     def _setup_layer(self, layer_idx: int) -> None:
         self.layer_index = layer_idx % len(LAYERS)
+        self.grid = np.array([[int(ch) for ch in row] for row in LAYER_LAYOUTS[self.layer_index]], dtype=np.int32)
+        self.h, self.w = self.grid.shape
         self.descent_gate = None
         scale = 1.0 + layer_idx * 0.28
         self.enemies = [
@@ -452,14 +522,6 @@ class ArenaWorld:
         ny = self.player_y + vy * dt
         if not self.is_blocked(self.player_x, ny):
             self.player_y = ny
-
-        # Jump Pads (ULTRAKILL vertical arena launchers!)
-        for jx, jy in self.jump_pads:
-            if math.hypot(self.player_x - jx, self.player_y - jy) < 0.72 and self.player_vz < 4.5:
-                self.player_vz = 6.8
-                self.is_slamming = False
-                self.style.add("+LAUNCH", 45.0)
-                break
 
         if jump and grounded:
             self.player_vz = 4.2 if self.is_sliding else 3.5

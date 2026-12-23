@@ -16,6 +16,14 @@ from src.fps.mesh3d import MeshyModelBank
 
 _VFX_DIR = Path(__file__).resolve().parents[2] / "assets" / "vfx"
 _FPS_DIR = Path(__file__).resolve().parents[2] / "assets" / "fps"
+_ITEMS_DIR = Path(__file__).resolve().parents[2] / "assets" / "items"
+
+_ZONE_TINTS: dict[str, tuple[float, float, float]] = {
+    "nave_of_ash": (1.0, 0.96, 0.88),
+    "sunken_scriptorium": (0.82, 0.92, 1.05),
+    "belfry_of_eclipses": (1.08, 0.95, 0.74),
+    "abyssal_ossuary": (1.05, 0.80, 0.82),
+}
 
 
 _ENCHANT_COLORS: dict[EnchantmentType, tuple[int, int, int]] = {
@@ -46,15 +54,31 @@ class FPSRenderer:
         self._cam_x = (2.0 * np.arange(self.rw, dtype=np.float32) / float(self.rw)) - 1.0
         self._y_idx = np.arange(self.rh, dtype=np.int32)
 
-        # Load 128x128 high-res NumPy wall & floor textures from Gustave Dore atlas
+        # Load 128x128 high-res NumPy wall, floor & vaulted ceiling textures
         self._tex_size = 128
         self._wall_textures: dict[int, np.ndarray] = self._build_wall_textures()
         self._floor_tex: np.ndarray = self._wall_textures[1]
+        self._ceiling_tex: np.ndarray = (self._wall_textures[2].astype(np.float32) * 0.55).astype(np.uint8)
         self._sky_strips: dict[str, np.ndarray] = {}
         self._sky_strip: np.ndarray = self._get_sky_strip("nave_of_ash")
         self._vfx_sprites: dict[str, pygame.Surface] = self._load_vfx_sprites()
         self._fps_sprites: dict[str, pygame.Surface] = self._load_fps_sprites()
+        self._item_sprites: dict[str, pygame.Surface] = self._load_item_sprites()
         self._mesh_bank = MeshyModelBank()
+
+    def _load_item_sprites(self) -> dict[str, pygame.Surface]:
+        out: dict[str, pygame.Surface] = {}
+        if not _ITEMS_DIR.is_dir():
+            return out
+        for p in _ITEMS_DIR.glob("*.png"):
+            try:
+                img = pygame.image.load(str(p))
+                if pygame.display.get_surface() is not None:
+                    img = img.convert_alpha()
+                out[p.stem.lower()] = img
+            except (pygame.error, OSError):
+                pass
+        return out
 
     def _load_fps_sprites(self) -> dict[str, pygame.Surface]:
         out: dict[str, pygame.Surface] = {}
@@ -165,31 +189,40 @@ class FPSRenderer:
         horizon = int(self.rh * 0.5 + pitch * (self.rh * 0.38) + pz * 32.0)
         horizon_clamped = max(1, min(self.rh - 1, horizon))
 
-        # 1. Zone-specific panoramic Dore cathedral sky strip + engraved stone floor gradient
-        sky_strip = self._get_sky_strip(getattr(world, "zone_id", "nave_of_ash"))
-        sky_w = sky_strip.shape[0]
-        sky_shift = int(((yaw % math.tau) / math.tau) * sky_w)
-        sky_cols = (np.arange(self.rw) + sky_shift) % sky_w
-        self._fb[:, :horizon_clamped, :] = sky_strip[sky_cols, :horizon_clamped, :]
+        # 1. CLOSED DUNGEON: True vectorized 3D perspective textured vaulted ceiling & stone floor!
+        zone_tint = np.array(_ZONE_TINTS.get(getattr(world, "zone_id", "nave_of_ash"), (1.0, 0.96, 0.88)), dtype=np.float32)
+        ray0_x, ray0_y = dir_x - plane_x, dir_y - plane_y
+        ray1_x, ray1_y = dir_x + plane_x, dir_y + plane_y
+        col_frac = (np.arange(self.rw, dtype=np.float32) / float(self.rw))[:, None]
+        ts = self._tex_size
 
-        # True vectorized 3D perspective textured cathedral flagstone floor casting!
+        # Vaulted Gothic Stone Ceiling (top half of closed dungeon)
+        if horizon_clamped > 0:
+            pc_arr = np.maximum(1.0, (horizon - np.arange(0, horizon_clamped, dtype=np.float32) + 0.5))
+            pos_zc = (0.5 * self.rh) - pz * 36.0
+            crow_dist = np.clip(pos_zc / pc_arr, 0.2, 24.0)
+            cx_w = px + crow_dist[None, :] * (ray0_x + col_frac * (ray1_x - ray0_x))
+            cy_w = py + crow_dist[None, :] * (ray0_y + col_frac * (ray1_y - ray0_y))
+            ctx = (np.floor(cx_w * ts).astype(np.int32)) & (ts - 1)
+            cty = (np.floor(cy_w * ts).astype(np.int32)) & (ts - 1)
+            ceil_rgb = self._ceiling_tex[ctx, cty, :].astype(np.float32) * zone_tint[None, None, :]
+            c_fog = np.clip(np.exp(-crow_dist * 0.16), 0.08, 1.0)[None, :, None]
+            ceil_rgb = ceil_rgb * c_fog + np.array([10.0, 9.0, 12.0], dtype=np.float32) * (1.0 - c_fog)
+            self._fb[:, :horizon_clamped, :] = np.clip(ceil_rgb, 0, 255).astype(np.uint8)
+
+        # Engraved Cathedral Flagstone Floor (bottom half of closed dungeon)
         floor_rows = self.rh - horizon_clamped
         if floor_rows > 0:
             p_arr = np.maximum(1.0, (np.arange(horizon_clamped, self.rh, dtype=np.float32) - horizon + 0.5))
             pos_z = (0.5 * self.rh) + pz * 36.0
-            row_dist = np.clip(pos_z / p_arr, 0.2, 24.0)  # (floor_rows,)
-            ray0_x, ray0_y = dir_x - plane_x, dir_y - plane_y
-            ray1_x, ray1_y = dir_x + plane_x, dir_y + plane_y
-            col_frac = (np.arange(self.rw, dtype=np.float32) / float(self.rw))[:, None]  # (rw, 1)
+            row_dist = np.clip(pos_z / p_arr, 0.2, 24.0)
             fx = px + row_dist[None, :] * (ray0_x + col_frac * (ray1_x - ray0_x))
             fy = py + row_dist[None, :] * (ray0_y + col_frac * (ray1_y - ray0_y))
-            ts = self._tex_size
             tx = (np.floor(fx * ts).astype(np.int32)) & (ts - 1)
             ty = (np.floor(fy * ts).astype(np.int32)) & (ts - 1)
-            floor_rgb = self._floor_tex[tx, ty, :].astype(np.float32)
-            # Distance chiaroscuro fog on floor
+            floor_rgb = self._floor_tex[tx, ty, :].astype(np.float32) * zone_tint[None, None, :]
             f_fog = np.clip(np.exp(-row_dist * 0.13), 0.12, 1.0)[None, :, None]
-            floor_rgb = floor_rgb * f_fog * 0.82 + np.array([12.0, 10.0, 14.0], dtype=np.float32) * (1.0 - f_fog)
+            floor_rgb = floor_rgb * f_fog * 0.85 + np.array([12.0, 10.0, 14.0], dtype=np.float32) * (1.0 - f_fog)
             self._fb[:, horizon_clamped:, :] = np.clip(floor_rgb, 0, 255).astype(np.uint8)
 
         # Grand spell global lighting tint
@@ -252,16 +285,12 @@ class FPSRenderer:
         wall_x = wall_x - np.floor(wall_x)
         tex_x = np.clip((wall_x * self._tex_size).astype(np.int32), 0, self._tex_size - 1)
 
-        # Multi-elevation cathedral wall heights (ULTRAKILL architectural verticality!)
-        height_mult = np.where(wall_id == 2, 1.55, np.where(wall_id == 1, 1.25, 0.95)).astype(np.float32)
-        base_line_h = (self.rh / perp_dist)
-        line_h = (base_line_h * height_mult).astype(np.int32)
+        # Full-height enclosed dungeon walls sealed cleanly from vaulted ceiling to flagstone floor
+        line_h = (self.rh / perp_dist).astype(np.int32)
         v_shift = int(pz * 36.0)
-        # Anchor wall bottoms on the cathedral floor while letting spires tower upward!
-        floor_y = (horizon + (base_line_h * 0.5).astype(np.int32) + v_shift)
-        raw_start = floor_y - line_h
+        raw_start = horizon - line_h // 2 + v_shift
         draw_start = np.clip(raw_start, 0, self.rh)
-        draw_end = np.clip(floor_y, 0, self.rh)
+        draw_end = np.clip(horizon + line_h // 2 + v_shift, 0, self.rh)
 
         # Shade factor per column (chiaroscuro fog + side contrast)
         fog = np.exp(-perp_dist * fog_strength) * ambient_boost
@@ -286,7 +315,7 @@ class FPSRenderer:
             tx = int(tex_x[x])
             ys = self._y_idx[y0:y1]
             ty = np.clip(((ys - int(raw_start[x])) * ts) // lh, 0, ts - 1)
-            col_rgb = tex[tx, ty, :].astype(np.float32)
+            col_rgb = tex[tx, ty, :].astype(np.float32) * zone_tint[None, :]
             sh = float(shade[x])
             blended = col_rgb * sh + fog_rgb * max(0.0, 1.0 - sh)
             self._fb[x, y0:y1, :] = np.clip(blended, 0, 255).astype(np.uint8)
@@ -490,9 +519,6 @@ class FPSRenderer:
             if not ped.collected:
                 d2 = (ped.x - px) ** 2 + (ped.y - py) ** 2
                 items.append((d2, "pedestal", ped))
-        for jx, jy in getattr(world, "jump_pads", []):
-            d2 = (jx - px) ** 2 + (jy - py) ** 2
-            items.append((d2, "jump_pad", {"x": jx, "y": jy}))
         if getattr(world, "descent_gate", None) is not None:
             gx, gy = world.descent_gate
             items.append(((gx - px) ** 2 + (gy - py) ** 2, "descent_gate", {"x": gx, "y": gy}))
@@ -630,35 +656,26 @@ class FPSRenderer:
                     pygame.draw.circle(surface, col, (screen_x, cy), r + 6, 2)
 
             elif kind == "pedestal":
-                # Binding of Isaac Engraved Treasure Pedestal + Glowing Floating Relic!
+                # Real Engraved Gothic Stone Pedestal + Bespoke Isaac Relic Artifact Model!
                 foot_y = horizon_px + int((self.height * 0.5) / ty) + v_shift_px
-                pw = max(18, min(120, int(130 / ty)))
-                ph = max(18, min(110, int(115 / ty)))
-                ped_r = pygame.Rect(screen_x - pw // 2, foot_y - ph, pw, ph)
-                pygame.draw.rect(surface, PALETTE["charcoal"], ped_r)
-                pygame.draw.rect(surface, PALETTE["parchment"], ped_r, 2)
-                pygame.draw.line(surface, obj.relic.color, (ped_r.left + 4, ped_r.top + 4), (ped_r.right - 4, ped_r.top + 4), 2)
-                bob = int(math.sin(time_s * 4.2 + obj.x) * (14 / max(1.0, ty)))
-                ry = ped_r.top - max(12, int(42 / ty)) + bob
-                rr = max(8, min(42, int(46 / ty)))
+                ped_spr = self._item_sprites.get("pedestal")
+                item_spr = self._item_sprites.get(obj.relic.id)
+                ped_h = max(24, min(155, int(165 / ty)))
+                if ped_spr is not None:
+                    sc_ped = pygame.transform.smoothscale(ped_spr, (ped_h, ped_h))
+                    surface.blit(sc_ped, sc_ped.get_rect(midbottom=(screen_x, foot_y)))
+                bob = int(math.sin(time_s * 3.8 + obj.x) * (12 / max(1.0, ty)))
+                ry = foot_y - ped_h - max(10, int(36 / ty)) + bob
+                item_sz = max(22, min(135, int(145 / ty)))
                 aura = self._vfx_sprites.get("ember" if obj.relic.brimstone or obj.relic.explosive else "quill")
                 if aura is not None:
-                    ar = pygame.transform.rotozoom(aura, time_s * 85.0, (rr * 2.8) / max(1, aura.get_width()))
+                    ar = pygame.transform.rotozoom(aura, time_s * 70.0, (item_sz * 1.15) / max(1, aura.get_width()))
                     surface.blit(ar, ar.get_rect(center=(screen_x, ry)), special_flags=pygame.BLEND_RGB_ADD)
-                pygame.draw.circle(surface, obj.relic.color, (screen_x, ry), rr)
-                pygame.draw.circle(surface, PALETTE["solar_white"], (screen_x, ry), max(3, rr // 2))
-                pygame.draw.circle(surface, PALETTE["ink_void"], (screen_x, ry), rr + 2, 2)
-
-            elif kind == "jump_pad":
-                foot_y = horizon_px + int((self.height * 0.5) / ty) + v_shift_px
-                pw = max(24, min(180, int(190 / ty)))
-                ph = max(8, min(44, int(42 / ty)))
-                pygame.draw.ellipse(surface, PALETTE["ink_deep"], (screen_x - pw // 2, foot_y - ph // 2, pw, ph))
-                pygame.draw.ellipse(surface, PALETTE["glyph_silver"], (screen_x - pw // 2, foot_y - ph // 2, pw, ph), 2)
-                # Rising chevron wind lines
-                lift = int((time_s * 45.0) % max(12, int(60 / ty)))
-                pygame.draw.line(surface, PALETTE["solar_white"], (screen_x - pw // 4, foot_y - lift), (screen_x, foot_y - lift - max(6, int(18 / ty))), 2)
-                pygame.draw.line(surface, PALETTE["solar_white"], (screen_x + pw // 4, foot_y - lift), (screen_x, foot_y - lift - max(6, int(18 / ty))), 2)
+                if item_spr is not None:
+                    sc_item = pygame.transform.smoothscale(item_spr, (item_sz, item_sz))
+                    surface.blit(sc_item, sc_item.get_rect(center=(screen_x, ry)))
+                else:
+                    pygame.draw.circle(surface, obj.relic.color, (screen_x, ry), max(8, item_sz // 3))
 
             elif kind == "descent_gate":
                 arch = self.atlas.get_prop("portal_arch")
