@@ -1,0 +1,354 @@
+"""First-person 3D Mage Arena game loop, HUD, minimap, and customization flow."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Optional
+import pygame
+
+from src.config import FPS, PALETTE, SCREEN_HEIGHT, SCREEN_WIDTH, TITLE
+from src.contracts import EnchantmentType, SpellId, WeaponType
+from src.engine.art_loader import DoreArtAtlas
+from src.fps.arena_world import ArenaWorld
+from src.fps.customization import CharacterCustomization, CustomizationUI
+from src.fps.raycaster import FPSRenderer
+from src.magic.quests import QuestSystem
+from src.magic.spells import SPELL_CATALOG
+
+
+_PROFILE_PATH = Path(__file__).resolve().parents[2] / "player_profile.json"
+
+_SPELL_ORDER: list[SpellId] = [
+    SpellId.LUMINOUS_QUILL,
+    SpellId.GALE_SIGIL,
+    SpellId.IRON_BRAMBLE,
+    SpellId.AEGIS_HALO,
+    SpellId.SUMMON_SUN,
+    SpellId.SUMMON_MONSTROSITY,
+]
+
+
+class FPSGame:
+    """Mage Arena style 3D first-person Gustave Dore mage game with character customization."""
+
+    def __init__(self, headless: bool = False, debug: bool = False) -> None:
+        self.headless = headless
+        self.debug = debug
+        if not pygame.get_init():
+            pygame.init()
+        if not pygame.font.get_init():
+            pygame.font.init()
+
+        if headless:
+            self.screen = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
+        else:
+            self.screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
+            pygame.display.set_caption(f"{TITLE} — Mage Arena FPS")
+
+        self.clock = pygame.time.Clock()
+        self.running = True
+        self.time_s = 0.0
+        # Start on Customization screen when interactive, or directly in playing mode when headless
+        self.mode: str = "playing" if headless else "customize"
+
+        self.atlas = DoreArtAtlas()
+        self.custom = CharacterCustomization.load(_PROFILE_PATH)
+        self.custom_ui = CustomizationUI()
+        self.quests = QuestSystem()
+        self.world = ArenaWorld(self.quests)
+        self.world.apply_customization(self.custom)
+        self.renderer = FPSRenderer(SCREEN_WIDTH, SCREEN_HEIGHT, self.atlas)
+
+        self._font_lg = pygame.font.SysFont("georgia", 24, bold=True)
+        self._font_md = pygame.font.SysFont("georgia", 18, bold=True)
+        self._font_sm = pygame.font.SysFont("georgia", 14)
+
+        self._mouse_captured = False
+
+    def _set_mouse_capture(self, captured: bool) -> None:
+        if self.headless:
+            return
+        self._mouse_captured = captured
+        pygame.mouse.set_visible(not captured)
+        pygame.event.set_grab(captured)
+        if captured:
+            pygame.mouse.get_rel()
+
+    def enter_arena(self) -> None:
+        self.custom.save(_PROFILE_PATH)
+        self.world.apply_customization(self.custom)
+        self.mode = "playing"
+        self._set_mouse_capture(True)
+
+    def handle_events(self) -> None:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                self.running = False
+                return
+
+            if self.mode == "customize":
+                if event.type == pygame.KEYDOWN:
+                    action = self.custom_ui.handle_key(event.key, self.custom)
+                    if action == "enter_arena":
+                        self.enter_arena()
+                    elif action == "back":
+                        self.enter_arena()
+                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    action = self.custom_ui.handle_click(event.pos, (SCREEN_WIDTH, SCREEN_HEIGHT), self.custom)
+                    if action == "enter_arena":
+                        self.enter_arena()
+                continue
+
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    if self.mode == "playing":
+                        self.mode = "paused"
+                        self._set_mouse_capture(False)
+                    elif self.mode == "paused":
+                        self.mode = "playing"
+                        self._set_mouse_capture(True)
+                    elif self.mode == "grimoire":
+                        self.mode = "playing"
+                        self._set_mouse_capture(True)
+                elif event.key == pygame.K_c:
+                    self.mode = "customize"
+                    self._set_mouse_capture(False)
+                elif event.key == pygame.K_TAB:
+                    if self.mode == "playing":
+                        self.mode = "grimoire"
+                        self._set_mouse_capture(False)
+                    elif self.mode == "grimoire":
+                        self.mode = "playing"
+                        self._set_mouse_capture(True)
+                elif self.mode == "playing":
+                    if event.key == pygame.K_q:
+                        self.world.active_weapon = (
+                            WeaponType.GREATSWORD
+                            if self.world.active_weapon == WeaponType.DAGGER
+                            else WeaponType.DAGGER
+                        )
+                    elif event.key == pygame.K_e:
+                        enchs = self.world.unlocked_enchantments
+                        if enchs:
+                            idx = (enchs.index(self.world.active_enchantment) + 1) % len(enchs)
+                            self.world.active_enchantment = enchs[idx]
+                    elif event.key == pygame.K_r:
+                        if self.world.unlocked_spells:
+                            self.world.equipped_spell_idx = (self.world.equipped_spell_idx + 1) % len(
+                                self.world.unlocked_spells
+                            )
+                    elif event.key in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5, pygame.K_6):
+                        slot = event.key - pygame.K_1
+                        target_sid = _SPELL_ORDER[slot]
+                        if target_sid in self.world.unlocked_spells:
+                            self.world.equipped_spell_idx = self.world.unlocked_spells.index(target_sid)
+                    elif event.key == pygame.K_u:
+                        self.world.cast_equipped_spell(self.custom.ink_color)
+                    elif event.key == pygame.K_j:
+                        self.world.melee_attack()
+                    elif event.key == pygame.K_F9 and self.debug:
+                        self.world.unlock_all_showcase()
+
+            elif self.mode == "playing" and event.type == pygame.MOUSEBUTTONDOWN:
+                if not self._mouse_captured and not self.headless:
+                    self._set_mouse_capture(True)
+                if event.button == 1:
+                    self.world.melee_attack()
+                elif event.button == 3:
+                    self.world.cast_equipped_spell(self.custom.ink_color)
+                elif event.button in (4, 5) and self.world.unlocked_spells:
+                    delta = -1 if event.button == 4 else 1
+                    self.world.equipped_spell_idx = (self.world.equipped_spell_idx + delta) % len(
+                        self.world.unlocked_spells
+                    )
+
+    def step(self, dt: float) -> None:
+        dt = min(0.05, max(0.0, dt))
+        self.time_s += dt
+        if self.mode != "playing":
+            return
+
+        keys = pygame.key.get_pressed()
+        forward = (1.0 if keys[pygame.K_w] else 0.0) - (1.0 if keys[pygame.K_s] else 0.0)
+        strafe = (1.0 if keys[pygame.K_d] else 0.0) - (1.0 if keys[pygame.K_a] else 0.0)
+        jump = bool(keys[pygame.K_SPACE])
+        dash = bool(keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT])
+
+        # Keyboard turn fallback (Left/Right arrows) + smooth mouse look
+        turn = (1.0 if keys[pygame.K_RIGHT] else 0.0) - (1.0 if keys[pygame.K_LEFT] else 0.0)
+        self.world.player_yaw += turn * 2.2 * dt
+        if self._mouse_captured and not self.headless:
+            mx, my = pygame.mouse.get_rel()
+            self.world.player_yaw += mx * 0.0028
+            self.world.player_pitch = max(-0.45, min(0.45, self.world.player_pitch - my * 0.0022))
+
+        self.world.move_player(forward, strafe, jump, dash, dt)
+        self.world.update(dt)
+
+    def _draw_hud(self) -> None:
+        w, h = SCREEN_WIDTH, SCREEN_HEIGHT
+        ink = self.custom.ink_color
+
+        # Crosshair + hit-marker
+        cx, cy = w // 2, h // 2
+        ch_col = PALETTE["solar_gold"] if self.world.hit_marker_timer > 0 else PALETTE["parchment"]
+        pygame.draw.line(self.screen, ch_col, (cx - 10, cy), (cx - 3, cy), 2)
+        pygame.draw.line(self.screen, ch_col, (cx + 3, cy), (cx + 10, cy), 2)
+        pygame.draw.line(self.screen, ch_col, (cx, cy - 10), (cx, cy - 3), 2)
+        pygame.draw.line(self.screen, ch_col, (cx, cy + 3), (cx, cy + 10), 2)
+        if self.world.hit_marker_timer > 0:
+            for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+                pygame.draw.line(self.screen, PALETTE["abyss_crimson"], (cx + dx * 5, cy + dy * 5), (cx + dx * 13, cy + dy * 13), 2)
+
+        # Top-Left: Pilgrim status (HP / Ink / Weapon / Enchant / Customize hint)
+        panel = pygame.Rect(18, 18, 280, 108)
+        pygame.draw.rect(self.screen, (18, 16, 20), panel)
+        pygame.draw.rect(self.screen, PALETTE["parchment"], panel, 2)
+        name_s = self._font_sm.render(f"{self.custom.name}  [{self.custom.hat_label}]", True, PALETTE["solar_gold"])
+        self.screen.blit(name_s, (28, 24))
+
+        # HP bar
+        hp_r = pygame.Rect(28, 46, 256, 16)
+        pygame.draw.rect(self.screen, PALETTE["ink_void"], hp_r)
+        pygame.draw.rect(self.screen, PALETTE["abyss_crimson"], (28, 46, int(256 * max(0.0, self.world.hp / self.world.max_hp)), 16))
+        pygame.draw.rect(self.screen, PALETTE["parchment"], hp_r, 1)
+        self.screen.blit(self._font_sm.render(f"HP {int(self.world.hp)}/{int(self.world.max_hp)}", True, PALETTE["vellum"]), (34, 46))
+
+        # Mana bar
+        mp_r = pygame.Rect(28, 68, 256, 16)
+        pygame.draw.rect(self.screen, PALETTE["ink_void"], mp_r)
+        pygame.draw.rect(self.screen, ink, (28, 68, int(256 * max(0.0, self.world.mana / self.world.max_mana)), 16))
+        pygame.draw.rect(self.screen, PALETTE["parchment"], mp_r, 1)
+        self.screen.blit(self._font_sm.render(f"INK {int(self.world.mana)}/{int(self.world.max_mana)}", True, PALETTE["ink_void"] if sum(ink) > 450 else PALETTE["vellum"]), (34, 68))
+
+        loadout = self._font_sm.render(
+            f"[Q] {self.world.active_weapon.value.upper()}  |  [E] {self.world.active_enchantment.value.upper()}",
+            True,
+            PALETTE["parchment"],
+        )
+        self.screen.blit(loadout, (28, 92))
+
+        # Top-Right: 3D Arena Minimap
+        cell = 8
+        mw = self.world.w * cell
+        mh = self.world.h * cell
+        mx0 = w - mw - 20
+        my0 = 20
+        pygame.draw.rect(self.screen, (14, 12, 16), (mx0 - 4, my0 - 4, mw + 8, mh + 8))
+        pygame.draw.rect(self.screen, PALETTE["parchment"], (mx0 - 4, my0 - 4, mw + 8, mh + 8), 2)
+        for gy in range(self.world.h):
+            for gx in range(self.world.w):
+                if self.world.grid[gy, gx] > 0:
+                    pygame.draw.rect(self.screen, PALETTE["slate_etch"], (mx0 + gx * cell, my0 + gy * cell, cell, cell))
+        for t in self.world.tomes:
+            if not t.collected:
+                pygame.draw.circle(self.screen, PALETTE["solar_gold"], (mx0 + int(t.x * cell), my0 + int(t.y * cell)), 3)
+        for e in self.world.enemies:
+            if not e.dead:
+                col = PALETTE["solar_white"] if e.is_boss else PALETTE["abyss_crimson"]
+                pygame.draw.circle(self.screen, col, (mx0 + int(e.x * cell), my0 + int(e.y * cell)), 4 if e.is_boss else 2)
+        px_m = mx0 + int(self.world.player_x * cell)
+        py_m = my0 + int(self.world.player_y * cell)
+        pygame.draw.circle(self.screen, ink, (px_m, py_m), 4)
+        pygame.draw.line(
+            self.screen,
+            PALETTE["vellum"],
+            (px_m, py_m),
+            (px_m + int(math.cos(self.world.player_yaw) * 10), py_m + int(math.sin(self.world.player_yaw) * 10)),
+            2,
+        )
+
+        # Bottom-Center: Spell Hotbar (1-6)
+        slot_w, slot_h, gap = 82, 54, 8
+        total_w = len(_SPELL_ORDER) * slot_w + (len(_SPELL_ORDER) - 1) * gap
+        sx0 = w // 2 - total_w // 2
+        sy0 = h - slot_h - 24
+        eq = self.world.equipped_spell
+        for i, sid in enumerate(_SPELL_ORDER):
+            sr = pygame.Rect(sx0 + i * (slot_w + gap), sy0, slot_w, slot_h)
+            unlocked = sid in self.world.unlocked_spells
+            is_eq = sid == eq
+            pygame.draw.rect(self.screen, (36, 30, 26) if is_eq else (18, 16, 20), sr)
+            pygame.draw.rect(self.screen, PALETTE["solar_gold"] if is_eq else PALETTE["slate_etch"], sr, 2 if is_eq else 1)
+            self.screen.blit(self._font_sm.render(str(i + 1), True, PALETTE["ash_light"]), (sr.left + 5, sr.top + 3))
+            label = SPELL_CATALOG[sid].name.split()[0] if unlocked else "???"
+            lbl_s = self._font_sm.render(label, True, PALETTE["vellum"] if unlocked else PALETTE["slate_etch"])
+            self.screen.blit(lbl_s, (sr.centerx - lbl_s.get_width() // 2, sr.centery - 2))
+
+        # Active notifications
+        for idx, (msg, _) in enumerate(self.quests.notifications[:3]):
+            ns = self._font_md.render(msg, True, PALETTE["solar_gold"])
+            bx = w // 2 - ns.get_width() // 2 - 14
+            by = 28 + idx * 34
+            pygame.draw.rect(self.screen, (18, 16, 20), (bx, by, ns.get_width() + 28, 28))
+            pygame.draw.rect(self.screen, PALETTE["solar_gold"], (bx, by, ns.get_width() + 28, 28), 1)
+            self.screen.blit(ns, (bx + 14, by + 4))
+
+        # Bottom controls hint
+        hint = self._font_sm.render(
+            "WASD Move | Mouse Look | LMB Strike | RMB Cast | Shift Dash | Space Jump | 1-6 Spells | C Customize | Tab Quests",
+            True,
+            PALETTE["ash_light"],
+        )
+        self.screen.blit(hint, (w // 2 - hint.get_width() // 2, h - 18))
+
+        # Hurt / Abyss screen edge flash
+        if self.world.screen_flash_timer > 0.0:
+            fl = pygame.Surface((w, h), pygame.SRCALPHA)
+            fl.fill((*self.world.screen_flash_color, int(110 * (self.world.screen_flash_timer / 0.22))))
+            self.screen.blit(fl, (0, 0))
+
+    def render(self) -> None:
+        if self.mode == "customize":
+            self.custom_ui.draw(self.screen, self.custom, self.atlas, self.time_s)
+            return
+
+        self.renderer.render_world(self.screen, self.world, self.custom, self.time_s)
+        self._draw_hud()
+
+        if self.mode == "paused":
+            veil = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+            veil.fill((*PALETTE["ink_void"], 170))
+            self.screen.blit(veil, (0, 0))
+            t = self._font_lg.render("PAUSED — [ESC] Resume  |  [C] Customize Character", True, PALETTE["parchment"])
+            self.screen.blit(t, (SCREEN_WIDTH // 2 - t.get_width() // 2, SCREEN_HEIGHT // 2 - 16))
+        elif self.mode == "grimoire":
+            veil = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+            veil.fill((*PALETTE["ink_void"], 195))
+            self.screen.blit(veil, (0, 0))
+            y = 90
+            hdr = self._font_lg.render("GRIMOIRE & QUESTS  [TAB to close]", True, PALETTE["solar_gold"])
+            self.screen.blit(hdr, (SCREEN_WIDTH // 2 - hdr.get_width() // 2, y))
+            y += 54
+            for q in self.quests.quests.values():
+                st = "COMPLETED" if q.completed else "ACTIVE"
+                qs = self._font_md.render(f"[{st}] {q.title} — {q.summary}", True, PALETTE["parchment"])
+                self.screen.blit(qs, (120, y))
+                y += 28
+                for obj in q.objectives:
+                    os_ = self._font_sm.render(f"   - {obj.description} ({obj.current_count}/{obj.required_count})", True, PALETTE["ash_light"])
+                    self.screen.blit(os_, (136, y))
+                    y += 22
+                y += 14
+
+    def run(self, headless_frames: Optional[int] = None, screenshot_path: Optional[str] = None) -> None:
+        frames = 0
+        while self.running:
+            dt = 1.0 / FPS if self.headless else (self.clock.tick(FPS) / 1000.0)
+            self.handle_events()
+            self.step(dt)
+            self.render()
+            if not self.headless:
+                pygame.display.flip()
+            frames += 1
+            if headless_frames is not None and frames >= headless_frames:
+                break
+
+        if screenshot_path:
+            out = Path(screenshot_path)
+            if out.suffix.lower() == ".png":
+                out.parent.mkdir(parents=True, exist_ok=True)
+                pygame.image.save(self.screen, str(out))
+        self._set_mouse_capture(False)
+        pygame.quit()

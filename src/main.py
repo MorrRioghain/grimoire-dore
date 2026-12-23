@@ -566,6 +566,12 @@ class Game:
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Grimoire Doré — Etchings of Sun & Abyss")
     parser.add_argument(
+        "--mode",
+        choices=("fps", "2d"),
+        default="fps",
+        help="Launch mode: 'fps' (3D Mage Arena FPS + character customization, default) or '2d' (Metroidvania).",
+    )
+    parser.add_argument(
         "--headless-frames",
         type=int,
         default=0,
@@ -587,6 +593,20 @@ def main(argv: Optional[list[str]] = None) -> int:
         parser.error("--headless-frames must be between 0 and 10000")
     if args.screenshot is not None and not args.screenshot.lower().endswith(".png"):
         parser.error("--screenshot path must end with .png")
+
+    if args.mode == "fps":
+        from src.fps.game import FPSGame
+
+        fps_game = FPSGame(headless=args.headless_frames > 0, debug=args.debug)
+        try:
+            fps_game.run(
+                headless_frames=args.headless_frames if args.headless_frames > 0 else None,
+                screenshot_path=args.screenshot,
+            )
+        except RuntimeError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        return 0
 
     game = Game(headless=args.headless_frames > 0, debug=args.debug)
     try:
