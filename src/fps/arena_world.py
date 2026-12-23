@@ -12,6 +12,8 @@ import numpy as np
 import pygame
 
 from src.fps.chapters import CHAPTERS, build_map, routes
+from src.fps.illuminations import BOSSES
+from src.fps.equipment import Equipment
 from src.fps.seals import SealMagic
 from src.fps.folio import SEALS, SUMMONS
 from src.fps.pilgrimage import Pilgrimage
@@ -324,7 +326,7 @@ LAYER_LAYOUTS.extend(build_map(i) for i in range(len(CHAPTERS)))
 LAYER_LAYOUTS = [cloisters(rows, i) for i, rows in enumerate(LAYER_LAYOUTS)]
 
 
-class ArenaWorld(SealMagic, Pilgrimage):
+class ArenaWorld(SealMagic, Pilgrimage, Equipment):
     """ULTRAKILL x Binding of Isaac 3D FPS arena state."""
 
     def __init__(self, quests: QuestSystem, *, seed: int | None = None) -> None:
@@ -373,9 +375,7 @@ class ArenaWorld(SealMagic, Pilgrimage):
         self.equipped_spell_idx: int = 0
         self.spell_cooldowns: dict[Page, float] = {sid: 0.0 for sid in PAGES}
 
-        # Isaac Passive Relics & computed Synergy Stats
-        self.relics: list[IsaacRelic] = []
-        self.synergy: IsaacSynergyStats = IsaacSynergyStats()
+        self.init_gear()
         self.item_banner: tuple[str, str, float] | None = None
 
         # Animation & combat feedback timers
@@ -513,6 +513,11 @@ class ArenaWorld(SealMagic, Pilgrimage):
             for j in range(layer_idx-2):
                 kind = ("gargoyle","censer_knight","ink_wraith")[(j+layer_idx)%3]
                 self.enemies.append(ArenaEnemy(kind, 3.5+j*5, 8.5, 80*scale,80*scale,2.1,16))
+        if layer_idx in BOSSES:
+            name,title,kind,color = BOSSES[layer_idx]
+            hp = 245*scale
+            self.enemies.append(ArenaEnemy(kind,5.5,4.5,hp,hp,1.9,17,is_boss=True,
+                                           boss_name=name,boss_title=title))
         self.props = self._spawn_props()
         # Move obstructed spawns onto reachable tile centers, including old maps.
         cells = routes(self.grid,(14,24))
@@ -539,15 +544,15 @@ class ArenaWorld(SealMagic, Pilgrimage):
         return [{"kind": "candelabra", "x": x, "y": y} for x, y in coords]
 
     def collect_relic(self, relic: IsaacRelic) -> None:
-        self.relics.append(relic)
-        self.synergy = IsaacSynergyStats.from_relics(self.relics)
+        equipped = self.stash(relic)
         if relic.heal_amount > 0.0:
             self.hp = min(self.max_hp, self.hp + relic.heal_amount)
-        self.item_banner = (relic.name.upper(), RELIC_TIERS[relic.id] + "  /  " + relic.tagline, 3.8)
+        self.item_banner = (relic.name.upper() + ("  /  Equipped" if equipped else "  /  Pack [I]"), RELIC_TIERS[relic.id] + "  /  " + relic.tagline, 3.8)
         self.style.add(f"+RELIC: {relic.name.upper()}", 100.0)
 
     def apply_customization(self, custom) -> None:
-        self.active_weapon = custom.weapon_type
+        if self.slots[3] in (0,1):
+            self.equip(3,int(custom.weapon_type == WeaponType.GREATSWORD))
         ench = custom.enchantment_type
         if ench not in self.unlocked_enchantments:
             self.unlocked_enchantments.append(ench)
@@ -563,11 +568,11 @@ class ArenaWorld(SealMagic, Pilgrimage):
         for ench in EnchantmentType:
             if ench not in self.unlocked_enchantments:
                 self.unlocked_enchantments.append(ench)
-        for rid in ("brimstone_chalice", "inner_eye", "spoon_bender", "ipecac_phial"):
+        for rid in RELIC_CATALOG:
             if not any(r.id == rid for r in self.relics):
                 self.collect_relic(RELIC_CATALOG[rid])
         self.mana = self.max_mana
-        self.quests.add_notification("Showcase: All Grand Spells + Isaac Relics Unlocked!", 3.5)
+        self.quests.add_notification("Showcase: All pages and equipment available [I]", 3.5)
 
     def unlock_spell(self, spell_id: Page) -> bool:
         if spell_id not in self.unlocked_spells:
@@ -900,6 +905,7 @@ class ArenaWorld(SealMagic, Pilgrimage):
             return False
         self.mana -= sdef.mana_cost
         self.spell_cooldowns[sid] = sdef.cooldown / self.synergy.fire_rate_mult
+        self.last_cast = sid
         self.cast_anim_timer = 0.26
         cos_y, sin_y = math.cos(self.player_yaw), math.sin(self.player_yaw)
         dmg_mult = self.synergy.damage_mult
@@ -1159,6 +1165,8 @@ class ArenaWorld(SealMagic, Pilgrimage):
                             e.vz = max(e.vz, 4.0)
                         tag = "+PARRY KILL" if p.parried else ("+HOMING" if p.homing else "")
                         self._damage_enemy(e, p.damage, EnchantmentType.EMBER if p.spell_id == ArenaPage.SERPENT else EnchantmentType.NONE, tag)
+                        if not p.explosive:
+                            self.explosions.append(ExplosionBurst(e.x,e.y,.98,p.color,.23,.23))
                         if p.explosive:
                             self._explode_at(p.x, p.y, p.damage, p.color)
                         hit = True
@@ -1289,6 +1297,36 @@ class ArenaWorld(SealMagic, Pilgrimage):
         pat = boss.pattern_idx % 3
         boss.pattern_idx += 1
 
+        extra = BOSSES.get(self.layer_index)
+        if extra and boss.boss_name == extra[0]:
+            color = extra[3]
+            def bolt(x,y,a,speed,wave=0.):
+                if not self.is_blocked(x,y,.12):
+                    self.projectiles.append(ArenaProjectile(
+                        x,y,speed*math.cos(a),speed*math.sin(a),boss.damage*.68,.25,3.5,
+                        "enemy",color,helix_amp=wave,helix_phase=a*3,glow_color=color))
+            if boss.kind == "ink_wraith":
+                # Staggered waves cross the same line of aim at different times.
+                for i in range(2+boss.phase):
+                    for side in (-1,1):
+                        bolt(boss.x,boss.y,base_ang+side*(.08+i*.08),5+i*1.7,.36)
+            elif boss.kind == "gargoyle":
+                # A double spiral with an open lane in each ring.
+                n=9+boss.phase*3
+                for i in range(1,n):
+                    a=base_ang+pat*.45+math.tau*i/n
+                    bolt(boss.x,boss.y,a,5.2)
+                    bolt(boss.x,boss.y,a+math.pi/n,3.4)
+            else:
+                # A moving wall of thorns with a shifting safe gap.
+                for i in range(-3-boss.phase,4+boss.phase):
+                    if i==pat-1:
+                        continue
+                    x=boss.x-math.sin(base_ang)*i*.92
+                    y=boss.y+math.cos(base_ang)*i*.92
+                    if self.clear_path(boss.x,boss.y,x,y):
+                        bolt(x,y,base_ang,6+boss.phase)
+            return
         if pat == 0:
             # Aimed fan spread (3 orbs in Phase 1, 5 orbs in Phase 2)
             n = 5 if boss.phase >= 2 else 3

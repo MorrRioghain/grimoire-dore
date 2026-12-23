@@ -10,6 +10,7 @@ import pygame
 
 from src.fps import textures
 from src.fps.arc_fx import draw_arcs
+from src.fps.illuminations import effects, weapon, focus
 from src.fps.seals import draw_seals
 from src.fps.chapters import TINTS
 from src.fps.textures import campaign_floor
@@ -332,6 +333,7 @@ class FPSRenderer:
             if point:
                 tx, ty = point
                 return self.width*.5*(1+tx/ty), horizon*self.height/self.rh + (pz*140-26)/ty
+        effects(surface,world,time_s,project)
         draw_seals(surface,world,project)
         if world.arcs:
             draw_arcs(surface, world.arcs, project)
@@ -798,32 +800,11 @@ class FPSRenderer:
         # --- RIGHT HAND: Real Engraved Relic Dagger or Cathedral Executioner Greatsword ---
         swing_p = min(1.0, world.swing_anim_timer / 0.24) if world.swing_anim_timer > 0 else 0.0
         swing_arc = math.sin(swing_p * math.pi)
-        is_great = world.active_weapon == WeaponType.GREATSWORD
-        vm_key = "vm_greatsword" if is_great else "vm_dagger"
-        vm_weapon = self._fps_sprites.get(vm_key)
-
-        rx = int(w * 0.84 + bob_x * 0.8 - swing_arc * 240)
-        ry = int(h * 0.87 + bob_y - swing_arc * 88)
-
-        if vm_weapon is not None:
-            rot_deg = swing_arc * 48.0 + math.sin(time_s * 3.0) * 1.8
-            w_surf = pygame.transform.rotozoom(vm_weapon, rot_deg, 0.88 if is_great else 0.84)
-            w_dest = w_surf.get_rect(center=(rx, ry - (34 if is_great else 12)))
-            surface.blit(w_surf, w_dest)
-
-            # Animated enchantment VFX licking along the real blade
-            if world.active_enchantment != EnchantmentType.NONE:
-                ekey = "ember" if world.active_enchantment == EnchantmentType.EMBER else ("abyss" if world.active_enchantment == EnchantmentType.GRAVITY else "quill")
-                espr = self._vfx_sprites.get(ekey)
-                if espr is not None:
-                    for fx, fy in ((0.28, 0.24), (0.48, 0.44)):
-                        ex = int(w_dest.left + w_dest.width * fx + math.sin(time_s * 12.0 + fx * 8) * 5)
-                        ey = int(w_dest.top + w_dest.height * fy + math.cos(time_s * 10.0 + fy * 8) * 5)
-                        erot = pygame.transform.rotozoom(espr, time_s * 110.0 + fx * 120.0, 0.36 if is_great else 0.26)
-                        surface.blit(erot, erot.get_rect(center=(ex, ey)), special_flags=pygame.BLEND_RGB_ADD)
+        focus(surface,world,self._item_sprites,lx+14,ly-6,time_s)
+        weapon(surface,world,custom,time_s,bob_x,bob_y,swing_arc)
 
         # Sweeping enchanted slash crescent across center of screen during attack
         if swing_p > 0.05:
             arc_r = pygame.Rect(w // 2 - 220, h // 2 - 140, 440, 280)
-            pygame.draw.arc(surface, enchant_col, arc_r, 0.3, 2.7, 7 if is_great else 4)
+            pygame.draw.arc(surface, enchant_col, arc_r, 0.3, 2.7, 7 if world.active_weapon == WeaponType.GREATSWORD else 4)
             pygame.draw.arc(surface, PALETTE["solar_white"], arc_r.inflate(-14, -14), 0.45, 2.55, 2)

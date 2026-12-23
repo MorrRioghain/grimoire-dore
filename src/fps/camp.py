@@ -3,6 +3,7 @@ import math
 import random
 import pygame
 
+from src.fps.isaac_items import GEAR
 from src.fps.folio import RELIC_TIERS, TIERS
 from src.fps.pilgrimage import COST
 
@@ -58,7 +59,7 @@ def draw_camp(game):
         y = 376-int(phase*rng.randrange(85,165))
         pygame.draw.circle(s,((244,87,28),GOLD,IVORY)[i%3],(x,y),max(1,int(18*(1-phase)**2)))
     label("THE LANTERN MARKET",640,48,game._font_lg,GOLD)
-    label(f"Gate {w.layer_index+1} cleared     /     {w.gold} gold     /     Rest restores 40 HP",640,91)
+    label(f"Gate {w.layer_index+1} cleared     /     {w.gold} gold     /     [I] Equip & upgrade    [M] Map",640,91)
     label("Mara   /   Curios",337,406)
     label("Oren   /   Relics",943,406)
     for i,rect in enumerate(CARDS):
@@ -74,7 +75,7 @@ def draw_camp(game):
         label(item.name,rect.centerx+21,467,game._font_md,color)
         label(item.tagline,rect.centerx,509,game._font_sm)
         offer = "Sold" if i in w.sold else f"[{i+1}]  {cost} gold"
-        label(offer,rect.centerx,555,game._font_md,GOLD if cost<=w.gold else (184,141,126))
+        label(GEAR[item.id][0]+"   /   "+offer,rect.centerx,555,game._font_md,GOLD if cost<=w.gold else (184,141,126))
     label(game.market_msg,640,612,game._font_sm)
     pygame.draw.rect(s,(82,43,29),NEXT)
     pygame.draw.rect(s,GOLD,NEXT,2)

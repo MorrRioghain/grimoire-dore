@@ -34,7 +34,7 @@ RELIC_CATALOG: dict[str, IsaacRelic] = {
     ),
     "inner_eye": IsaacRelic(
         id="inner_eye",
-        name="The Inner Eye",
+        name="Inner Eye Ring",
         tagline="Triple Spread Cast",
         color=PALETTE["glyph_silver"],
         fire_rate_mult=0.82,
@@ -42,14 +42,14 @@ RELIC_CATALOG: dict[str, IsaacRelic] = {
     ),
     "spoon_bender": IsaacRelic(
         id="spoon_bender",
-        name="Spoon of Bending",
+        name="Curved Locket",
         tagline="Telekinetic Homing Spells",
         color=(176, 110, 232),
         homing=True,
     ),
     "polyphemus_monocle": IsaacRelic(
         id="polyphemus_monocle",
-        name="Polyphemus Monocle",
+        name="Cyclops Pendant",
         tagline="Colossal Heavy Shots",
         color=PALETTE["parchment"],
         damage_mult=1.85,
@@ -58,14 +58,14 @@ RELIC_CATALOG: dict[str, IsaacRelic] = {
     ),
     "crickets_censer": IsaacRelic(
         id="crickets_censer",
-        name="Cricket's Censer",
+        name="Censer Chain",
         tagline="DMG Up — +50% Power",
         color=PALETTE["ember_orange"],
         damage_mult=1.5,
     ),
     "sacred_heart": IsaacRelic(
         id="sacred_heart",
-        name="Sacred Heart Relic",
+        name="Heart Pendant",
         tagline="Homing DMG Up + Full Restore",
         color=PALETTE["solar_gold"],
         damage_mult=1.6,
@@ -74,14 +74,14 @@ RELIC_CATALOG: dict[str, IsaacRelic] = {
     ),
     "twenty_twenty": IsaacRelic(
         id="twenty_twenty",
-        name="20/20 Spectacles",
+        name="Twin Sight Ring",
         tagline="Twin Parallel Cast",
         color=PALETTE["solar_white"],
         extra_shots=1,
     ),
     "ipecac_phial": IsaacRelic(
         id="ipecac_phial",
-        name="Ipecac Phial",
+        name="Ipecac Signet",
         tagline="Explosive Alchemical Blasts",
         color=(136, 206, 98),
         damage_mult=1.45,
@@ -132,3 +132,30 @@ class IsaacSynergyStats:
         st.shot_count = min(9, st.shot_count)
         st.fire_rate_mult = max(0.35, min(6.0, st.fire_rate_mult))
         return st
+
+# Gear identities are stable across checkpoint versions.
+GEAR = {
+    "crickets_censer": ("Amulet","Common"), "twenty_twenty": ("Ring","Common"),
+    "soy_inkwell": ("Off hand","Common"), "spoon_bender": ("Amulet","Rare"),
+    "inner_eye": ("Ring","Rare"), "tiny_planet": ("Off hand","Rare"),
+    "polyphemus_monocle": ("Amulet","Epic"), "ipecac_phial": ("Ring","Epic"),
+    "brimstone_chalice": ("Off hand","Legendary"), "sacred_heart": ("Amulet","Legendary"),
+}
+HEAVY = {"iron", "dusk", "dawn"}
+for key,name,kind,tier,power,speed in [
+    ("thorn","Thorn Knife","Weapon","Common",1,1),
+    ("iron","Iron Greatsword","Weapon","Common",1,1),
+    ("rime","Rime Dirk","Weapon","Uncommon",1.08,1.06),
+    ("dusk","Dusk Cleaver","Weapon","Rare",1.24,1),
+    ("viper","Viper Fang","Weapon","Epic",1.27,1.14),
+    ("dawn","Dawnbringer","Weapon","Legendary",1.55,1.08),
+    ("moth","Moth Locket","Amulet","Uncommon",1.12,1),
+    ("jade","Jade Band","Ring","Uncommon",1,1.16),
+    ("crown","Crown Signet","Ring","Legendary",1.39,1.22),
+    ("wick","Wick Lantern","Off hand","Uncommon",1.08,1.09),
+    ("mirror","Mirror Codex","Off hand","Epic",1.2,1.24),
+]:
+    GEAR[key] = (kind,tier)
+    detail = ("Heavy blade" if key in HEAVY else "Quick blade") if kind=="Weapon" else kind
+    RELIC_CATALOG[key] = IsaacRelic(key,name,f"{detail}   x{power:g} DMG   x{speed:g} rate",
+                                    (237,195,123),damage_mult=power,fire_rate_mult=speed)
