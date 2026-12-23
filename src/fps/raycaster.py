@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Any
 import numpy as np
 import pygame
@@ -11,6 +12,8 @@ from src.config import PALETTE
 from src.contracts import EnchantmentType, SpellId, WeaponType
 from src.engine.art_loader import DoreArtAtlas
 from src.fps.customization import CharacterCustomization
+
+_VFX_DIR = Path(__file__).resolve().parents[2] / "assets" / "vfx"
 
 
 _ENCHANT_COLORS: dict[EnchantmentType, tuple[int, int, int]] = {
@@ -45,6 +48,28 @@ class FPSRenderer:
         self._tex_size = 64
         self._wall_textures: dict[int, np.ndarray] = self._build_wall_textures()
         self._sky_strip: np.ndarray = self._build_sky_strip()
+        self._vfx_sprites: dict[str, pygame.Surface] = self._load_vfx_sprites()
+
+    def _load_vfx_sprites(self) -> dict[str, pygame.Surface]:
+        out: dict[str, pygame.Surface] = {}
+        mapping = {
+            "quill": "vfx_quill.png",
+            "bramble": "vfx_bramble.png",
+            "gale": "vfx_gale.png",
+            "ember": "vfx_ember.png",
+            "abyss": "vfx_abyss.png",
+        }
+        for key, fname in mapping.items():
+            p = _VFX_DIR / fname
+            if p.is_file():
+                try:
+                    img = pygame.image.load(str(p))
+                    if pygame.display.get_surface() is not None:
+                        img = img.convert_alpha()
+                    out[key] = img
+                except (pygame.error, OSError):
+                    pass
+        return out
 
     def _surf_to_tex(self, surf: pygame.Surface | None, fallback_col: tuple[int, int, int]) -> np.ndarray:
         ts = self._tex_size
@@ -230,8 +255,52 @@ class FPSRenderer:
         # 4. Z-Buffered 3D Billboards (Enemies, Bosses, Tomes, Candelabras, Projectiles)
         self._draw_billboards(surface, world, px, py, pz, dir_x, dir_y, plane_x, plane_y, horizon, time_s)
 
-        # 5. Mage Arena First-Person Dual-Hand Viewmodels (Left Grimoire/Sigil, Right Enchanted Blade)
+        # 5. Screen-space Spell Burst VFX (Gale Cyclone, Aegis Ward Plates, Cast Eruption)
+        self._draw_screen_spell_vfx(surface, world, custom, time_s)
+
+        # 6. Mage Arena First-Person Dual-Hand Viewmodels (Left Grimoire/Sigil, Right Enchanted Blade)
         self._draw_viewmodels(surface, world, custom, time_s)
+
+    def _draw_screen_spell_vfx(
+        self,
+        surface: pygame.Surface,
+        world: Any,
+        custom: CharacterCustomization,
+        time_s: float,
+    ) -> None:
+        w, h = self.width, self.height
+        # Orbiting engraved ward shields when Aegis Halo is active
+        if world.active_halo_timer > 0.0:
+            vfx_q = self._vfx_sprites.get("quill")
+            if vfx_q is not None:
+                for i in range(4):
+                    ang = time_s * 2.2 + i * (math.tau / 4.0)
+                    ox = int(w * 0.5 + math.cos(ang) * (w * 0.38))
+                    oy = int(h * 0.5 + math.sin(ang) * (h * 0.34))
+                    rot = pygame.transform.rotozoom(vfx_q, -time_s * 120.0, 0.72)
+                    surface.blit(rot, rot.get_rect(center=(ox, oy)), special_flags=pygame.BLEND_RGB_ADD)
+
+        # Dramatic first-person cast eruption from the Grimoire hand
+        if world.cast_anim_timer > 0.0:
+            p = world.cast_anim_timer / 0.28
+            eq = world.equipped_spell
+            key = "gale" if eq == SpellId.GALE_SIGIL else ("bramble" if eq == SpellId.IRON_BRAMBLE else ("ember" if eq == SpellId.SUMMON_SUN else ("abyss" if eq == SpellId.SUMMON_MONSTROSITY else "quill")))
+            spr = self._vfx_sprites.get(key)
+            if spr is not None:
+                scale = 0.8 + (1.0 - p) * 2.1
+                rot = pygame.transform.rotozoom(spr, (1.0 - p) * 210.0, scale)
+                rot.set_alpha(int(235 * p))
+                surface.blit(rot, rot.get_rect(center=(int(w * 0.34), int(h * 0.56))), special_flags=pygame.BLEND_RGB_ADD)
+
+        # Colossal crimson abyssal tendrils lashing screen edges during Abyssus
+        if world.active_monstrosity is not None:
+            bramble = self._vfx_sprites.get("bramble")
+            if bramble is not None:
+                for side in (-1, 1):
+                    sway = math.sin(time_s * 4.5 + side) * 18.0
+                    t_spr = pygame.transform.rotozoom(bramble, side * 32.0 + sway, 1.85)
+                    tx = int(w * (0.08 if side < 0 else 0.92))
+                    surface.blit(t_spr, t_spr.get_rect(center=(tx, int(h * 0.72))))
 
     def _project_point(
         self,
@@ -404,12 +473,26 @@ class FPSRenderer:
                 pygame.draw.line(surface, col, (screen_x, cy - int(r * 0.75)), (screen_x, cy + int(r * 0.75)), 2)
 
             elif kind == "projectile":
-                r = max(6, min(42, int(95 / ty)))
+                sz = max(24, min(220, int(280 / ty)))
                 cy = horizon_px + v_shift_px
-                col = obj.color
-                pygame.draw.circle(surface, col, (screen_x, cy), r)
-                pygame.draw.circle(surface, PALETTE["solar_white"], (screen_x, cy), max(2, r // 2))
-                pygame.draw.circle(surface, PALETTE["ink_void"], (screen_x, cy), r + 2, 2)
+                # Choose rich engraved VFX sprite by spell type (no plain circles!)
+                vfx_key = "abyss" if obj.source == "enemy" else "quill"
+                if obj.spell_id == SpellId.IRON_BRAMBLE:
+                    vfx_key = "bramble"
+                elif obj.spell_id == SpellId.GALE_SIGIL:
+                    vfx_key = "gale"
+                elif obj.spell_id is None and obj.source == "player":
+                    vfx_key = "ember"
+                vfx_spr = self._vfx_sprites.get(vfx_key)
+                if vfx_spr is not None:
+                    spin = time_s * (260.0 if vfx_key in ("quill", "gale") else 95.0)
+                    rot = pygame.transform.rotozoom(vfx_spr, spin, sz / max(1, vfx_spr.get_width()))
+                    dest = rot.get_rect(center=(screen_x, cy))
+                    surface.blit(rot, dest, special_flags=pygame.BLEND_RGB_ADD)
+                    surface.blit(rot, dest)
+                else:
+                    r = max(8, sz // 4)
+                    pygame.draw.circle(surface, obj.color, (screen_x, cy), r)
 
     def _draw_viewmodels(
         self,
@@ -433,11 +516,16 @@ class FPSRenderer:
         lx = int(w * 0.17 - bob_x * 0.7 + cast_p * 68)
         ly = int(h * 0.84 + bob_y - cast_p * 54)
 
-        # Liturgical robe sleeve & parchment cuff
+        # Liturgical robe sleeve (or bare forearm if unclad) + optional iron gauntlet plates
         sleeve_pts = [(lx - 130, h + 20), (lx - 44, ly - 10), (lx + 38, ly + 22), (lx + 10, h + 20)]
         pygame.draw.polygon(surface, sleeve, sleeve_pts)
         pygame.draw.polygon(surface, PALETTE["ink_void"], sleeve_pts, 3)
-        pygame.draw.line(surface, PALETTE["parchment"], (lx - 44, ly - 10), (lx + 38, ly + 22), 4)
+        if custom.has_armor:
+            # Iron vambrace cuff
+            pygame.draw.polygon(surface, (112, 108, 106), [(lx - 52, ly + 4), (lx - 40, ly - 14), (lx + 42, ly + 18), (lx + 28, ly + 38)])
+            pygame.draw.polygon(surface, PALETTE["parchment"], [(lx - 52, ly + 4), (lx - 40, ly - 14), (lx + 42, ly + 18), (lx + 28, ly + 38)], 2)
+        elif custom.robe_id != "none":
+            pygame.draw.line(surface, PALETTE["parchment"], (lx - 44, ly - 10), (lx + 38, ly + 22), 4)
 
         # Open Engraved Grimoire held in left palm
         book_r = pygame.Rect(lx - 48, ly - 68, 108, 66)
@@ -449,16 +537,16 @@ class FPSRenderer:
             pygame.draw.line(surface, PALETTE["ash_light"], (book_r.left + 10, gy), (book_r.centerx - 8, gy), 1)
             pygame.draw.line(surface, PALETTE["ash_light"], (book_r.centerx + 8, gy), (book_r.right - 10, gy), 1)
 
-        # Levitating Witch Hat Atelier spell sigil above the Grimoire
-        sig_x, sig_y = book_r.centerx + int(cast_p * 24), book_r.top - 34 - int(cast_p * 20)
-        sig_r = int(28 + cast_p * 22 + math.sin(time_s * 5.0) * 3)
-        pygame.draw.circle(surface, ink, (sig_x, sig_y), sig_r, 2)
-        pygame.draw.circle(surface, PALETTE["solar_white"], (sig_x, sig_y), max(6, sig_r - 10), 1)
-        for i in range(6):
-            a = time_s * (3.5 if cast_p > 0 else 1.4) + i * (math.tau / 6.0)
-            p1 = (int(sig_x + math.cos(a) * (sig_r - 8)), int(sig_y + math.sin(a) * (sig_r - 8)))
-            p2 = (int(sig_x + math.cos(a) * (sig_r + 10)), int(sig_y + math.sin(a) * (sig_r + 10)))
-            pygame.draw.line(surface, ink, p1, p2, 2)
+        # Levitating engraved spell vortex/flare above Grimoire (using real VFX sprite!)
+        sig_x, sig_y = book_r.centerx + int(cast_p * 28), book_r.top - 40 - int(cast_p * 24)
+        eq = world.equipped_spell
+        vfx_key = "gale" if eq == SpellId.GALE_SIGIL else ("bramble" if eq == SpellId.IRON_BRAMBLE else ("ember" if eq == SpellId.SUMMON_SUN else ("abyss" if eq == SpellId.SUMMON_MONSTROSITY else "quill")))
+        hand_vfx = self._vfx_sprites.get(vfx_key)
+        if hand_vfx is not None:
+            sc = 0.56 + cast_p * 0.45 + math.sin(time_s * 5.0) * 0.04
+            rot = pygame.transform.rotozoom(hand_vfx, time_s * 75.0, sc)
+            surface.blit(rot, rot.get_rect(center=(sig_x, sig_y)), special_flags=pygame.BLEND_RGB_ADD)
+            surface.blit(rot, rot.get_rect(center=(sig_x, sig_y)))
 
         # --- RIGHT HAND: Enchanted Relic Dagger or Cathedral Greatsword ---
         swing_p = min(1.0, world.swing_anim_timer / 0.24) if world.swing_anim_timer > 0 else 0.0
@@ -466,11 +554,15 @@ class FPSRenderer:
         rx = int(w * 0.80 + bob_x - swing_arc * 240)
         ry = int(h * 0.84 + bob_y - swing_arc * 95)
 
-        # Right liturgical sleeve
+        # Right liturgical sleeve / bare forearm + optional iron gauntlet
         rsleeve = [(rx + 150, h + 20), (rx + 56, ry - 12), (rx - 32, ry + 26), (rx + 10, h + 20)]
         pygame.draw.polygon(surface, sleeve, rsleeve)
         pygame.draw.polygon(surface, PALETTE["ink_void"], rsleeve, 3)
-        pygame.draw.line(surface, PALETTE["parchment"], (rx + 56, ry - 12), (rx - 32, ry + 26), 4)
+        if custom.has_armor:
+            pygame.draw.polygon(surface, (112, 108, 106), [(rx + 60, ry + 6), (rx + 52, ry - 14), (rx - 34, ry + 24), (rx - 22, ry + 42)])
+            pygame.draw.polygon(surface, PALETTE["parchment"], [(rx + 60, ry + 6), (rx + 52, ry - 14), (rx - 34, ry + 24), (rx - 22, ry + 42)], 2)
+        elif custom.robe_id != "none":
+            pygame.draw.line(surface, PALETTE["parchment"], (rx + 56, ry - 12), (rx - 32, ry + 26), 4)
 
         is_great = world.active_weapon == WeaponType.GREATSWORD
         blade_len = 290 if is_great else 185
@@ -493,8 +585,18 @@ class FPSRenderer:
         ]
         pygame.draw.polygon(surface, PALETTE["stone_mid"], blade_poly)
         pygame.draw.polygon(surface, PALETTE["vellum"], blade_poly, 2)
-        # Central fuller / enchantment rune line
         pygame.draw.line(surface, enchant_col, (rx, ry), (tip_x, tip_y), 3 if world.active_enchantment != EnchantmentType.NONE else 1)
+
+        # Animated enchantment VFX licking along the blade (Ember flame / Blink spark / Gravity void / Aether quill)
+        if world.active_enchantment != EnchantmentType.NONE:
+            ekey = "ember" if world.active_enchantment == EnchantmentType.EMBER else ("abyss" if world.active_enchantment == EnchantmentType.GRAVITY else "quill")
+            espr = self._vfx_sprites.get(ekey)
+            if espr is not None:
+                for frac in (0.45, 0.78):
+                    ex = int(rx + dx * frac + math.sin(time_s * 12.0 + frac * 6) * 5)
+                    ey = int(ry + dy * frac + math.cos(time_s * 10.0 + frac * 6) * 5)
+                    erot = pygame.transform.rotozoom(espr, time_s * 110.0 + frac * 90.0, 0.34 if is_great else 0.24)
+                    surface.blit(erot, erot.get_rect(center=(ex, ey)), special_flags=pygame.BLEND_RGB_ADD)
 
         # Sweeping enchanted slash crescent across center of screen during attack
         if swing_p > 0.05:

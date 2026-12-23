@@ -17,20 +17,29 @@ from src.magic.quests import QuestSystem
 
 def test_character_customization_cycle_and_persistence(tmp_path: Path):
     c = CharacterCustomization()
-    orig_hat = c.hat_id
-    c.cycle("hat_index", 1)
-    assert c.hat_id != orig_hat
+    c.strip_all()
+    assert c.robe_id == "none"
+    assert c.armor_id == "none"
+    assert c.hat_id == "none"
+    assert c.cloak_id == "none"
+    assert not c.has_armor
+
     c.cycle("robe_index", 2)
+    c.cycle("armor_index", 1)
+    c.cycle("hat_index", 2)
+    c.cycle("cloak_index", 2)
     c.cycle("ink_index", 1)
     c.cycle("weapon_index", 1)
+    assert c.has_armor
     assert c.weapon_type == WeaponType.GREATSWORD
 
     profile = tmp_path / "profile.json"
     c.save(profile)
     loaded = CharacterCustomization.load(profile)
-    assert loaded.hat_index == c.hat_index
     assert loaded.robe_index == c.robe_index
-    assert loaded.ink_index == c.ink_index
+    assert loaded.armor_index == c.armor_index
+    assert loaded.hat_index == c.hat_index
+    assert loaded.cloak_index == c.cloak_index
     assert loaded.weapon_type == WeaponType.GREATSWORD
 
 

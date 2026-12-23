@@ -1,9 +1,11 @@
 {
   "name": "Penitent Scribe",
-  "hat_index": 0,
-  "robe_index": 0,
-  "ink_index": 0,
-  "weapon_index": 0,
-  "enchant_index": 0,
+  "robe_index": 2,
+  "armor_index": 1,
+  "hat_index": 4,
+  "cloak_index": 2,
+  "weapon_index": 1,
+  "enchant_index": 2,
+  "ink_index": 4,
   "spell_index": 0
 }
