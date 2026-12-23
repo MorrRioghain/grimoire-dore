@@ -51,6 +51,12 @@ class DoreArtAtlas:
             "hollow_engraver": "boss_hollow_engraver.png",
             "spell_sun": "spell_sun.png",
             "spell_leviathan": "spell_leviathan.png",
+            "hero_ashen_pilgrim": "skins/hero_ashen_pilgrim.png",
+            "hero_solar_inquisitor": "skins/hero_solar_inquisitor.png",
+            "hero_blood_anchorite": "skins/hero_blood_anchorite.png",
+            "hero_astral_atelier": "skins/hero_astral_atelier.png",
+            "hero_brimstone_penitent": "skins/hero_brimstone_penitent.png",
+            "hero_gilded_specter": "skins/hero_gilded_specter.png",
         }
         for key, fname in sprite_files.items():
             surf = self._safe_load(fname, alpha=True)
