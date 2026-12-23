@@ -37,6 +37,9 @@ class DoreArtAtlas:
     def _load_all(self) -> None:
         sprite_files = {
             "player_mage": "player_mage.png",
+            "player_mage_run": "player_mage_run.png",
+            "player_mage_jump": "player_mage_jump.png",
+            "player_mage_attack": "player_mage_attack.png",
             "ink_wraith": "enemy_ink_wraith.png",
             "gargoyle": "enemy_gargoyle.png",
             "censer_knight": "enemy_censer_knight.png",
@@ -67,7 +70,10 @@ class DoreArtAtlas:
     def get_sprite(self, key: str, facing: int = 1) -> Optional[pygame.Surface]:
         """Return sprite oriented toward `facing` (+1 right, -1 left)."""
         if key not in self._raw:
-            return None
+            if key.startswith("player_mage") and "player_mage" in self._raw:
+                key = "player_mage"
+            else:
+                return None
         return self._raw[key] if facing >= 0 else self._flipped[key]
 
     def get_tinted_silhouette(

@@ -251,9 +251,31 @@ class Game:
 
         room = self.world.current_room
 
-        # 1. Player update
+        # 1. Player update + movement animation VFX (footsteps, landing dust, jump/glide/wall sparks)
+        prev_on_ground = self.player.on_ground
+        prev_vy = self.player.vy
+        prev_dashing = self.player.is_dashing
         player_hbs = self.player.update(eff_dt, room.solid_rects, room.oneway_rects)
         self.active_hitboxes.extend(player_hbs)
+
+        # Takeoff, landing, dash, wall-slide, and glide tactile particles
+        px, py_bot = float(self.player.rect.centerx), float(self.player.rect.bottom)
+        if prev_on_ground and not self.player.on_ground and self.player.vy < -100.0:
+            self.particles.emit(px, py_bot, 7, kind="ash", color=PALETTE["parchment"], speed_range=(35, 110), life_range=(0.2, 0.42), size_range=(2, 4))
+        elif not prev_on_ground and self.player.on_ground and prev_vy > 120.0:
+            self.particles.emit(px, py_bot, 10, kind="ash", color=PALETTE["ash_light"], speed_range=(40, 140), life_range=(0.22, 0.45), size_range=(2, 5))
+        if self.player.is_dashing and not prev_dashing:
+            self.particles.emit_glyph_ring(px, float(self.player.rect.centery), 26.0, PALETTE["glyph_silver"])
+        if self.player.on_wall != 0 and not self.player.on_ground and self.player.vy > 20.0:
+            if int(self.time_s * 30) % 3 == 0:
+                wx = float(self.player.rect.right if self.player.on_wall > 0 else self.player.rect.left)
+                self.particles.emit(wx, float(self.player.rect.centery), 2, kind="spark", color=PALETTE["parchment"], speed_range=(25, 70), life_range=(0.15, 0.3), size_range=(1, 3))
+        elif self.player.is_gliding and int(self.time_s * 30) % 4 == 0:
+            self.particles.emit(px - self.player.facing * 12, float(self.player.rect.centery), 1, kind="glyph", color=PALETTE["glyph_silver"], speed_range=(15, 45), life_range=(0.35, 0.65), size_range=(2, 4))
+        elif self.player.on_ground and abs(self.player.vx) > 120.0:
+            pose = self.renderer.last_pose
+            if pose is not None and pose.footstep_triggered:
+                self.particles.emit(px - self.player.facing * 8, py_bot, 4, kind="ash", color=PALETTE["stone_mid"], speed_range=(20, 65), life_range=(0.18, 0.36), size_range=(2, 4))
 
         # Handle side effects from melee attack (particles, gravity pull, Aether wave velocity)
         effects = getattr(self.player, "last_attack_effects", None) or {}

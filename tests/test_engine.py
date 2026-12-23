@@ -322,3 +322,80 @@ def test_dore_renderer_active_halo_timer_direct():
         for y in range(168, 192, 2)
     ]
     assert any(px != bg for px in ring_pixels)
+
+
+def test_character_animator_states_and_squash_stretch():
+    from src.engine.animator import CharacterAnimator
+
+    anim = CharacterAnimator()
+    ws = SimpleNamespace(swing_arc_timer=0.0, combo_step=0)
+    p = SimpleNamespace(
+        vx=0.0,
+        vy=0.0,
+        facing=1,
+        on_ground=True,
+        on_wall=0,
+        is_gliding=False,
+        is_dashing=False,
+        weapon_system=ws,
+    )
+
+    # Idle
+    pose = anim.update(p, 0.0)
+    assert pose.state == "idle"
+    assert pose.sprite_key == "player_mage"
+
+    # Run cycle + footstep trigger
+    p.vx = 280.0
+    footsteps = 0
+    saw_run_pose = False
+    for i in range(1, 30):
+        pose = anim.update(p, i * (1.0 / 60.0))
+        assert pose.state == "run"
+        if pose.sprite_key == "player_mage_run":
+            saw_run_pose = True
+        if pose.footstep_triggered:
+            footsteps += 1
+    assert saw_run_pose
+    assert footsteps >= 1
+
+    # Takeoff jump stretch
+    p.on_ground = False
+    p.vy = -520.0
+    pose = anim.update(p, 0.6)
+    assert pose.state == "jump_rise"
+    assert pose.sprite_key == "player_mage_jump"
+    assert pose.scale_y > 1.05
+
+    # Cloak glide
+    p.vy = 110.0
+    p.is_gliding = True
+    pose = anim.update(p, 0.65)
+    assert pose.state == "glide"
+
+    # Wall slide
+    p.is_gliding = False
+    p.on_wall = 1
+    pose = anim.update(p, 0.7)
+    assert pose.state == "wall_slide"
+
+    # Landing squash
+    p.on_wall = 0
+    p.vy = 450.0
+    anim.update(p, 0.72)
+    p.on_ground = True
+    p.vy = 0.0
+    p.vx = 0.0
+    pose = anim.update(p, 0.74)
+    assert pose.landed_triggered
+    assert pose.scale_x > 1.08
+
+    # Glyph-dash & melee attack
+    p.is_dashing = True
+    pose = anim.update(p, 0.76)
+    assert pose.state == "dash"
+    p.is_dashing = False
+    ws.swing_arc_timer = 0.14
+    pose = anim.update(p, 0.78)
+    assert pose.state == "attack"
+    assert pose.sprite_key == "player_mage_attack"

@@ -17,6 +17,7 @@ OUT_DIR = Path(r"C:\Users\mbora\.gemini\antigravity\scratch\grimoire-dore\assets
 
 WHITE_BG_SPRITES = {
     "player_mage.png": ("occult_pilgrim_mage_engraving_1798038229951.jpg", 112, False),
+    "player_mage_run.png": ("occult_pilgrim_mage_sprint_right_1798039160903.jpg", 112, False),
     "enemy_censer_knight.png": ("censer_knight_sprite_1798038228056.jpg", 136, True),
     "enemy_gargoyle.png": ("iron_cherubim_gargoyle_1798038224631.jpg", 122, True),
     "enemy_ink_wraith.png": ("penitent_ink_wraith_1798038221176.jpg", 116, True),
@@ -170,6 +171,38 @@ def main() -> None:
         img = extract_white_bg_sprite(src, height, flip)
         img.save(OUT_DIR / out_name)
         print(f"Built {out_name}: {img.size}")
+
+    # Derive cohesive jump/glide and forward-lunge attack poses from the high-res sprint plate
+    sprint_src = BRAIN_DIR / "occult_pilgrim_mage_sprint_right_1798039160903.jpg"
+    if sprint_src.is_file():
+        sprint_hi = extract_white_bg_sprite(sprint_src, 224, False)
+        # Jump / aerial glide pose: slightly tilted upward with wider billowing silhouette
+        jump_hi = sprint_hi.rotate(11, resample=Image.Resampling.BICUBIC, expand=True)
+        jb = jump_hi.getbbox()
+        if jb:
+            jump_hi = jump_hi.crop(jb)
+        ja = jump_hi.width / max(1, jump_hi.height)
+        jump_out = jump_hi.resize((max(16, int(round(112 * ja))), 112), Image.Resampling.LANCZOS)
+        jump_out.save(OUT_DIR / "player_mage_jump.png")
+        print(f"Built player_mage_jump.png: {jump_out.size}")
+
+        # Attack lunge pose: forward affine shear leaning aggressively into the strike
+        w, h = sprint_hi.size
+        shear = 0.22
+        pad_x = int(h * shear)
+        lunge_hi = sprint_hi.transform(
+            (w + pad_x, h),
+            Image.Transform.AFFINE,
+            (1.0, shear, -pad_x * 0.65, 0.0, 1.0, 0.0),
+            resample=Image.Resampling.BICUBIC,
+        )
+        lb = lunge_hi.getbbox()
+        if lb:
+            lunge_hi = lunge_hi.crop(lb)
+        la = lunge_hi.width / max(1, lunge_hi.height)
+        lunge_out = lunge_hi.resize((max(16, int(round(108 * la))), 108), Image.Resampling.LANCZOS)
+        lunge_out.save(OUT_DIR / "player_mage_attack.png")
+        print(f"Built player_mage_attack.png: {lunge_out.size}")
 
     for out_name, (src_name, size) in BLACK_BG_SPELLS.items():
         src = BRAIN_DIR / src_name

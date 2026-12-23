@@ -17,6 +17,7 @@ from src.contracts import (
     TomePickup,
     WeaponType,
 )
+from src.engine.animator import CharacterAnimator, PoseTransform
 from src.engine.art_loader import DoreArtAtlas
 from src.engine.camera import Camera
 
@@ -54,6 +55,8 @@ class DoreRenderer:
         self._last_mage_world_pos: tuple[float, float] | None = None
         self.atlas: DoreArtAtlas = DoreArtAtlas()
         self._flipped_bg_cache: dict[str, pygame.Surface] = {}
+        self.player_animator: CharacterAnimator = CharacterAnimator()
+        self.last_pose: PoseTransform | None = None
 
     # ------------------------------------------------------------------
     # Pre-baked procedural textures (woodcut hatching, vignette, paper)
@@ -591,42 +594,74 @@ class DoreRenderer:
         is_gliding = bool(getattr(player, "is_gliding", False))
         invuln = float(getattr(player, "invuln_timer", 0.0))
 
-        # Use Gustave Dore x Trench Crusade engraved pilgrim-mage sprite when available
-        mage_sprite = self.atlas.get_sprite("player_mage", facing)
+        # Use Gustave Dore x Trench Crusade engraved pilgrim-mage multi-pose animation
+        pose = self.player_animator.update(player, time_s)
+        self.last_pose = pose
+        mage_sprite = self.atlas.get_sprite(pose.sprite_key, facing)
         if mage_sprite is not None:
-            # Sprite-based ink dash afterimages
+            # Sprite-based ink dash afterimages matching current pose
             for item in afterimages:
                 if len(item) >= 3:
                     ax, ay, alpha_val = item[0], item[1], item[2]
                     asx, asy = camera.world_to_screen(ax + rect.width * 0.5, ay + rect.height)
                     a = int(max(30, min(155, alpha_val * 170 if alpha_val <= 1.0 else alpha_val)))
-                    ghost = self.atlas.get_tinted_silhouette("player_mage", facing, PALETTE["glyph_silver"], a)
+                    ghost = self.atlas.get_tinted_silhouette(pose.sprite_key, facing, PALETTE["glyph_silver"], a)
                     if ghost is not None:
                         gr = ghost.get_rect(midbottom=(asx, asy + 4))
                         surface.blit(ghost, gr)
 
-            # Ground contact shadow
-            shadow_r = pygame.Rect(srect.centerx - 22, srect.bottom - 5, 44, 10)
+            # Ground contact shadow (shrinks when airborne)
+            shadow_scale = 1.0 if getattr(player, "on_ground", True) else 0.58
+            sw = int(46 * shadow_scale)
+            shadow_r = pygame.Rect(srect.centerx - sw // 2, srect.bottom - 5, sw, max(4, int(10 * shadow_scale)))
             pygame.draw.ellipse(surface, PALETTE["ink_void"], shadow_r)
 
-            # Subtle velocity lean & breathing/stride bob
-            lean = max(-9.0, min(9.0, -vx * 0.022))
-            bob = int(math.sin(time_s * (11.0 if abs(vx) > 35 else 2.6)) * (3 if abs(vx) > 35 else 1.5))
-            draw_surf = pygame.transform.rotate(mage_sprite, lean) if abs(lean) > 1.2 else mage_sprite
+            # Animated billowing tattered scarf / cloak ribbons trailing behind shoulders
+            shoulder_x = srect.centerx - facing * 10 + int(pose.offset_x)
+            shoulder_y = srect.bottom - 62 + int(pose.offset_y)
+            wind_x = max(-42.0, min(42.0, -vx * 0.11 - facing * (22.0 if is_gliding else 12.0)))
+            wind_y = max(-24.0, min(28.0, -vy * 0.04 + (8.0 if is_gliding else 4.0)))
+            for r_idx, (thick, col) in enumerate(((4, PALETTE["ink_deep"]), (2, PALETTE["parchment"]))):
+                pts = [(shoulder_x, shoulder_y + r_idx * 4)]
+                for seg in range(1, 5):
+                    t = seg / 4.0
+                    wave = math.sin(time_s * (12.0 if abs(vx) > 30 or is_gliding else 4.0) - seg * 1.1 + r_idx) * (6.0 * t)
+                    pts.append((
+                        int(shoulder_x + wind_x * t),
+                        int(shoulder_y + r_idx * 4 + wind_y * t + wave),
+                    ))
+                pygame.draw.lines(surface, col, False, pts, thick)
 
             # Soft parchment chiaroscuro halo behind protagonist for crisp figure-ground readability
-            rim_glow = self._get_radial_glow(52, PALETTE["parchment"])
-            surface.blit(rim_glow, (srect.centerx - rim_glow.get_width() // 2, srect.centery - 18 - rim_glow.get_height() // 2), special_flags=pygame.BLEND_RGB_ADD)
+            rim_glow = self._get_radial_glow(54, PALETTE["parchment"])
+            surface.blit(
+                rim_glow,
+                (srect.centerx - rim_glow.get_width() // 2, srect.centery - 18 - rim_glow.get_height() // 2),
+                special_flags=pygame.BLEND_RGB_ADD,
+            )
 
-            dest = draw_surf.get_rect(midbottom=(srect.centerx, srect.bottom + 4 + bob))
+            # Apply squash-and-stretch + dynamic lean anchored cleanly to midbottom
+            bw, bh = mage_sprite.get_size()
+            tw = max(12, int(round(bw * pose.scale_x)))
+            th = max(12, int(round(bh * pose.scale_y)))
+            draw_surf = pygame.transform.smoothscale(mage_sprite, (tw, th)) if (tw != bw or th != bh) else mage_sprite
+            if abs(pose.angle) > 0.8:
+                draw_surf = pygame.transform.rotate(draw_surf, pose.angle)
+
+            anchor_x = srect.centerx + int(pose.offset_x)
+            anchor_y = srect.bottom + 4 + int(pose.offset_y)
+            dest = draw_surf.get_rect(midbottom=(anchor_x, anchor_y))
             surface.blit(draw_surf, dest)
 
             # Brief white flash during invulnerability frames
             if invuln > 0.0 and int(time_s * 20) % 2 == 0:
-                flash = self.atlas.get_tinted_silhouette("player_mage", facing, PALETTE["solar_white"], 145)
+                flash = self.atlas.get_tinted_silhouette(pose.sprite_key, facing, PALETTE["solar_white"], 145)
                 if flash is not None:
-                    fdest = flash.get_rect(midbottom=(srect.centerx, srect.bottom + 4 + bob))
-                    surface.blit(flash, fdest)
+                    fscaled = pygame.transform.smoothscale(flash, (tw, th)) if (tw != bw or th != bh) else flash
+                    if abs(pose.angle) > 0.8:
+                        fscaled = pygame.transform.rotate(fscaled, pose.angle)
+                    fdest = fscaled.get_rect(midbottom=(anchor_x, anchor_y))
+                    surface.blit(fscaled, fdest)
 
             # Active weapon slash arc & enchantment aura (skip placeholder stick dagger since sprite holds dagger)
             ws = getattr(player, "weapon_system", None)
