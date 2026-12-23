@@ -14,6 +14,9 @@ import trimesh
 
 from src.config import PALETTE
 from src.fps.arc_fx import draw_arcs
+from src.fps.seals import draw_seals
+from src.fps.chapters import TINTS
+from src.fps.textures import campaign_floor
 from src.fps.effigies import KINDS, effigy
 from src.fps.folio import TIERS, PAGES, RELIC_TIERS
 from src.contracts import EnchantmentType, SpellId, WeaponType
@@ -51,6 +54,7 @@ _FPS_DIR = Path(__file__).resolve().parents[2] / "assets" / "fps"
 _ITEMS_DIR = Path(__file__).resolve().parents[2] / "assets" / "items"
 
 _ZONE_TINTS: dict[str, tuple[float, float, float]] = {
+    **TINTS,
     "nave_of_ash": (1.0, 0.96, 0.88),
     "sunken_scriptorium": (0.80, 0.92, 1.08),
     "belfry_of_eclipses": (1.12, 0.94, 0.72),
@@ -83,30 +87,40 @@ void main() {
     vec3 n = in_norm;
     float t = u_anim_time;
 
-    if (u_anim_mode == 1) {
-        // Walk stride: rhythmic vertical bob, hip sway, and upper-body lean
-        float stride = sin(t * 8.5);
-        p.y += abs(stride) * 0.09;
-        p.x += stride * 0.05 * (p.y + 0.5);
-        p.z += (p.y + 0.5) * 0.08 + stride * 0.06 * sign(p.x) * max(0.0, 0.3 - p.y);
+    float chest = smoothstep(.32,.78,p.y);
+    float arm = smoothstep(.095,.19,abs(p.x)) * smoothstep(.2,.4,p.y);
+    if (u_anim_mode == 7) {
+        // Idle breath and a slow shift of weight, with feet planted.
+        p.y += chest*.012*sin(3.1*t);
+        p.x += chest*.012*sin(1.65*t);
+        p.z += arm*.016*cos(3.1*t);
+    } else if (u_anim_mode == 1) {
+        float stride = sin(t*8.5);
+        float leg = 1.0-smoothstep(.04,.37,p.y);
+        float side = sign(p.x);
+        p.y += .032*abs(stride)*chest + leg*.055*max(0.,side*cos(t*8.5));
+        p.z += side*stride*(leg*.105-arm*.067);
+        p.x += stride*.022*chest;
     } else if (u_anim_mode == 2) {
-        // Attack windup: coil backward & swell ominously
-        float pulse = 1.0 + sin(t * 22.0) * 0.05;
-        p.xz *= pulse;
-        p.z -= (p.y + 0.5) * 0.22;
+        p.y -= .09*chest;
+        p.z -= .14*chest;
+        p.y += arm*(.1+.018*sin(22.*t));
     } else if (u_anim_mode == 3) {
-        // Attack lunge: snap aggressively forward
-        p.z += (p.y + 0.5) * 0.32;
-        p.y -= 0.06;
+        float strike = sin(3.14159*clamp(t/.25,0.,1.));
+        p.z += strike*(chest*.18+arm*.22);
+        p.y -= strike*chest*.095;
     } else if (u_anim_mode == 4) {
-        // Hurt stagger recoil
-        p.z -= (p.y + 0.5) * 0.25;
-        p.x += sin(t * 40.0) * 0.08;
+        p.z -= chest*.18*t;
+        p.x += chest*.034*sin(9.*t);
     } else if (u_anim_mode == 5) {
-        // Flying Gargoyle / Wraith: 3D wing flapping & floating hover!
-        float wing = max(0.0, abs(p.x) - 0.18);
-        p.y += sin(t * 3.8) * 0.14 + wing * sin(t * 8.0) * 0.42;
-        p.z += wing * cos(t * 8.0) * 0.24;
+        float wing = smoothstep(.09,.49,abs(p.x));
+        p.y += .09+.07*sin(t*4.)+wing*sin(t*8.)*.19;
+        p.z += wing*cos(t*8.)*.13;
+    } else if (u_anim_mode == 8) {
+        float hem = 1.-smoothstep(.03,.52,p.y);
+        p.y += .10+.08*sin(t*3.6);
+        p.x += hem*.07*sin(6.*t+12.*p.y);
+        p.z += arm*.055*sin(4.*t);
     } else if (u_anim_mode == 6) {
         // Floating spinning Isaac relic
         p.y += sin(t * 3.6) * 0.12;
@@ -535,6 +549,8 @@ class ModernGL3DRenderer:
     ) -> None:
         if self._built_layer_id != world.layer_index:
             self._rebuild_dungeon_vaos(world)
+            self._gl_textures[0].write(campaign_floor(world.layer_index,256))
+            self._gl_textures[0].build_mipmaps()
 
         self.fbo.use()
         sun_active = world.active_sun is not None
@@ -598,38 +614,43 @@ class ModernGL3DRenderer:
                 amode = 4
                 emis = (0.95, 0.92, 0.85)
             elif e.kind in ("gargoyle", "ink_wraith"):
-                amode = 5
+                amode = 5 if e.kind == "gargoyle" else 8
                 emis = (0.08, 0.06, 0.12)
             else:
-                amode = 1 if astate == "walk" else 0
+                amode = 1 if astate == "walk" else 7
                 emis = (0.28, 0.10, 0.14) if (e.is_boss and getattr(e, "phase", 1) >= 2) else (0.05, 0.04, 0.05)
 
+            pose_time = e.anim_time
+            if amode == 3:
+                pose_time = .25-e.attack_anim_timer
+            elif amode == 4:
+                pose_time = e.hurt_timer/.14
             mob_tid = self._mob_tex_ids.get(e.kind, 15)
             base_col = (1.15, 1.12, 1.08) if not e.is_boss else (1.22, 1.12, 1.02)
             m = _model_mat(e.x, max(0.0, e.z), e.y, yaw=yaw_e, sx=h_scale, sy=h_scale, sz=h_scale)
-            self._draw_vao(vao, m, base_col, use_tex=2, tex_id=mob_tid, emissive=emis, anim_mode=amode, anim_time=float(e.anim_time), hatch=0.65)
+            self._draw_vao(vao, m, base_col, use_tex=2, tex_id=mob_tid, emissive=emis, anim_mode=amode, anim_time=pose_time, hatch=0.65)
 
             # Unique animated 3D signature features per enemy/boss!
             if e.kind == "censer_knight":
                 # Swinging fiery brass censer hanging beside the knight!
-                sw_a = math.sin(time_s * 4.5 + e.x) * 0.35
+                sw_a = math.sin(e.anim_time * 4.5 + e.x) * 0.35
                 cx_c = e.x + math.cos(yaw_e + 1.3 + sw_a) * 0.55
                 cy_c = e.y + math.sin(yaw_e + 1.3 + sw_a) * 0.55
-                cm = _model_mat(cx_c, 0.55 + abs(math.sin(time_s * 4.5)) * 0.12, cy_c, yaw=time_s * 2.0, sx=0.55, sy=0.55, sz=0.55)
+                cm = _model_mat(cx_c, 0.55 + abs(math.sin(e.anim_time * 4.5)) * 0.12, cy_c, yaw=e.anim_time * 2.0, sx=0.55, sy=0.55, sz=0.55)
                 self._draw_vao(self._artifact_vaos["censer"], cm, (0.92, 0.72, 0.32), emissive=(0.85, 0.35, 0.10), hatch=0.45)
             elif e.kind == "gargoyle":
                 # Rotating spiked iron halo behind flying Cherubim!
-                hm = _model_mat(e.x, max(0.0, e.z) + 1.15, e.y, yaw=time_s * 1.4, sx=0.72, sy=0.72, sz=0.72)
+                hm = _model_mat(e.x, max(0.0, e.z) + 1.15, e.y, yaw=e.anim_time * 1.4, sx=0.72, sy=0.72, sz=0.72)
                 self._draw_vao(self._halo_vao, hm, (0.72, 0.70, 0.68), emissive=(0.25, 0.20, 0.18), hatch=0.6)
             elif e.kind in ("ink_wraith", "hollow_engraver"):
                 # Orbiting glowing engraved copperplates / scripture tablets!
                 n_plates = 4 if e.is_boss else 2
                 orb_r = 0.95 if e.is_boss else 0.68
                 for pi in range(n_plates):
-                    ang = time_s * (1.8 if e.is_boss else 2.2) + pi * (math.tau / n_plates)
+                    ang = e.anim_time * (1.8 if e.is_boss else 2.2) + pi * (math.tau / n_plates)
                     px_p = e.x + math.cos(ang) * orb_r
                     py_p = e.y + math.sin(ang) * orb_r
-                    pz_p = max(0.0, e.z) + 0.95 + math.sin(time_s * 3.0 + pi) * 0.22
+                    pz_p = max(0.0, e.z) + 0.95 + math.sin(e.anim_time * 3.0 + pi) * 0.22
                     pm = _model_mat(px_p, pz_p, py_p, yaw=-ang, sx=0.18, sy=0.26, sz=0.18)
                     col_p = (0.62, 0.17, 0.26) if e.is_boss else (0.32, 0.49, 0.65)
                     self._draw_vao(self._plate_vao, pm, col_p, emissive=(col_p[0] * 0.6, col_p[1] * 0.4, col_p[2] * 0.5), hatch=0.5)
@@ -719,6 +740,7 @@ class ModernGL3DRenderer:
             clip = self._last_vp @ np.array([x, .93, y, 1])
             if clip[3] > .15:
                 return w*.5*(1+clip[0]/clip[3]), h*.5*(1-clip[1]/clip[3])
+        draw_seals(surface,world,project)
         if world.arcs:
             draw_arcs(surface, world.arcs, project)
 

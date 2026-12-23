@@ -39,7 +39,9 @@ class GrimoireTomeUI:
         all_spells = list(PAGES)
         if key in (pygame.K_ESCAPE, pygame.K_TAB, pygame.K_t):
             return "close"
-        if key in (pygame.K_LEFT, pygame.K_a):
+        if key in (pygame.K_PAGEUP, pygame.K_PAGEDOWN):
+            self.selected_spell = all_spells[8 if all_spells.index(self.selected_spell)<8 else 0]
+        elif key in (pygame.K_LEFT, pygame.K_a):
             idx = (all_spells.index(self.selected_spell) - 1) % len(all_spells)
             self.selected_spell = all_spells[idx]
         elif key in (pygame.K_RIGHT, pygame.K_d):
@@ -66,6 +68,10 @@ class GrimoireTomeUI:
                 self.active_tab = tab_name
                 return None
 
+        if self.active_tab == "build" and getattr(self,"page_rect",pygame.Rect(0,0,0,0)).collidepoint(pos):
+            self.handle_key(pygame.K_PAGEDOWN,world)
+            self._spell_rects.clear()
+            return None
         if self.active_tab != "build":
             return None
         for sid, rect in self._spell_rects.items():
@@ -138,7 +144,12 @@ class GrimoireTomeUI:
 
         self._spell_rects.clear()
         card_w, card_h = 228, 83
-        for idx, sid in enumerate(PAGES):
+        start = (list(PAGES).index(self.selected_spell)//8)*8
+        self.page_rect = pygame.Rect(lp.right-172,lp.top,158,26)
+        pygame.draw.rect(surface,(58,43,32),self.page_rect)
+        caption = self._font_sm.render(f"PgDn    /    {1+start//8} of 2    >",True,PALETTE["solar_gold"])
+        surface.blit(caption,caption.get_rect(center=self.page_rect.center))
+        for idx, sid in enumerate(list(PAGES)[start:start+8]):
             col_i = idx % 2
             row_i = idx // 2
             cx = lp.left + col_i * (card_w + 14)
@@ -160,8 +171,8 @@ class GrimoireTomeUI:
             center = (cx + 25, cy + 29)
             stroke = accent if unlocked else (121, 111, 112)
             pygame.draw.circle(surface, stroke, center, 16, 1)
-            for i in range(3 + idx):
-                angle = math.tau * i / (3 + idx)
+            for i in range(3 + idx + start):
+                angle = math.tau * i / (3 + idx + start)
                 end = (center[0] + 13*math.cos(angle), center[1] + 13*math.sin(angle))
                 pygame.draw.line(surface, stroke, center, end, 2)
             pygame.draw.circle(surface, bg, center, 5)
@@ -213,7 +224,7 @@ class GrimoireTomeUI:
         eff_cd = sdef.cooldown / max(0.2, syn.fire_rate_mult)
         surface.blit(
             self._font_sm.render(
-                f"Ink {sdef.mana_cost:g}    /    Cooldown {eff_cd:.2f} s    /    Build damage x{syn.damage_mult:.2f}",
+                f"Ink {sdef.mana_cost:g}    /    Cooldown {eff_cd:.2f} s    /    Build damage x{syn.damage_mult*(1+.06*(world.level-1)):.2f}",
                 True,
                 PALETTE["solar_gold"],
             ),

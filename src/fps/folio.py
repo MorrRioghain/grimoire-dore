@@ -7,6 +7,11 @@ from src.magic.spells import SPELL_CATALOG as SHARED
 class ArenaPage(str, Enum):
     CHAIN = "vesper_chain"
     STILL = "silent_hour"
+    LUNGE = "gilt_lunge"
+    BLADES = "widow_choir"
+    RIPOSTE = "pyre_oath"
+    BLOOM = "grave_blossom"
+    STAR = "starfall"
 
 
 Page = SpellId | ArenaPage
@@ -34,6 +39,20 @@ PAGES = {
     SpellId.SUMMON_SUN: ("Legendary", "Lenses + Warden", "Scorch a wide area with repeated bursts for 6.5 s."),
     SpellId.SUMMON_MONSTROSITY: ("Legendary", "Plates + Engraver", "Drag foes inward for 2.5 s, then bite and heal per victim."),
 }
+# Each seal is earned at a gate. Index is the cleared stage, zero based.
+SEALS = {
+    ArenaPage.LUNGE: ("Gilt Lunge", "Rare", 18, 2.4, (255,202,92), "Dash through foes for 62 damage. Briefly evade attacks."),
+    ArenaPage.BLADES: ("Widow Choir", "Epic", 29, 4, (127,216,255), "Five spectral blades fire in sequence at nearby foes."),
+    ArenaPage.RIPOSTE: ("Pyre Oath", "Epic", 20, 5, (255,103,52), "Block one hit within 1.5 s and unleash a fiery counter."),
+    ArenaPage.BLOOM: ("Grave Blossom", "Legendary", 38, 7, (235,107,164), "Plant a flower that erupts after 1 s and pulses six more times."),
+    ArenaPage.STAR: ("Starfall", "Legendary", 44, 8, (187,145,255), "Mark visible foes. After 1.2 s, meteors hit their old positions."),
+}
+for stage, (sid, (name, tier, cost, cd, color, desc)) in enumerate(SEALS.items(), 1):
+    PAGES[sid] = (tier, f"Clear stage {stage}", desc)
+    SPELL_CATALOG[sid] = SpellDefinition(sid, name, SpellTier.ARCANE, cost, cd, desc,
+        f"A seal recovered beyond the gate of stage {stage}.", color)
+
+
 RELIC_TIERS = {
     "crickets_censer": "Common", "twenty_twenty": "Common", "soy_inkwell": "Common",
     "spoon_bender": "Rare", "inner_eye": "Rare", "tiny_planet": "Rare",
