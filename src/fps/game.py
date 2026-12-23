@@ -19,20 +19,10 @@ try:
 except Exception:
     ModernGL3DRenderer = None  # type: ignore
 from src.magic.quests import QuestSystem
-from src.magic.spells import SPELL_CATALOG
+from src.fps.folio import SPELL_CATALOG
 
 
 _PROFILE_PATH = Path(__file__).resolve().parents[2] / "player_profile.json"
-
-_SPELL_ORDER: list[SpellId] = [
-    SpellId.LUMINOUS_QUILL,
-    SpellId.GALE_SIGIL,
-    SpellId.IRON_BRAMBLE,
-    SpellId.AEGIS_HALO,
-    SpellId.SUMMON_SUN,
-    SpellId.SUMMON_MONSTROSITY,
-]
-
 
 class FPSGame:
     """Mage Arena style 3D first-person Gustave Dore mage game with character customization."""
@@ -242,13 +232,18 @@ class FPSGame:
         pygame.draw.rect(self.screen, (12, 10, 14), port_r)
         spr = self.atlas.get_sprite(self.custom.skin.sprite_key, 1)
         if spr is not None:
-            sc = min(62 / max(1, spr.get_width()), 90 / max(1, spr.get_height()))
+            bounds = spr.get_bounding_rect(min_alpha=80)
+            bounds.height = max(1, int(bounds.height*.54))
+            bounds.width = max(1, min(bounds.width, int(bounds.height*.72)))
+            bounds.centerx = spr.get_bounding_rect(min_alpha=80).centerx
+            spr = spr.subsurface(bounds)
+            sc = min(64 / spr.get_width(), 92 / spr.get_height())
             mini = pygame.transform.smoothscale(spr, (max(12, int(spr.get_width() * sc)), max(12, int(spr.get_height() * sc))))
             self.screen.blit(mini, mini.get_rect(center=port_r.center))
         pygame.draw.rect(self.screen, self.custom.skin.accent_color, port_r, 1)
 
         tx = 100
-        name_s = self._font_sm.render(f"{self.custom.name}  [{self.custom.hat_label}]", True, self.custom.skin.accent_color)
+        name_s = self._font_sm.render(self.custom.name, True, self.custom.skin.accent_color)
         self.screen.blit(name_s, (tx, 24))
 
         # HP bar
@@ -398,10 +393,23 @@ class FPSGame:
             if unlocked and sid is not None:
                 pygame.draw.circle(self.screen, accent, (sr.right - 12, sr.top + 12), 5)
                 label = SPELL_CATALOG[sid].name.split(",")[0].split()[0]
+                cd = self.world.spell_cooldowns[sid]
+                if cd > 0 or self.world.mana < SPELL_CATALOG[sid].mana_cost:
+                    status = f"{cd:.1f}s" if cd > 0 else "INK"
+                    timer = self._font_sm.render(status, True, accent)
+                    self.screen.blit(timer, (sr.centerx-timer.get_width()//2, sr.top+4))
             else:
                 label = "Empty"
             lbl_s = self._font_sm.render(label, True, PALETTE["vellum"] if unlocked else PALETTE["slate_etch"])
             self.screen.blit(lbl_s, (sr.centerx - lbl_s.get_width() // 2, sr.centery + 2))
+
+        if eq not in self.world.spell_slots:
+            page = SPELL_CATALOG[eq]
+            name = page.name.split(",")[0]
+            cd = self.world.spell_cooldowns[eq]
+            text = f"{name}   /   {cd:.1f}s" if cd else f"{name}   /   {page.mana_cost:g} ink"
+            badge = self._font_md.render(text, True, SPELL_META[eq][2], PALETTE["ink_void"])
+            self.screen.blit(badge, badge.get_rect(midbottom=(w//2,sy0-5)))
 
         # Active notifications (shifted below Boss Health Bar when boss is active)
         notif_y0 = 84 if boss is not None else 28
@@ -434,6 +442,11 @@ class FPSGame:
 
         self.renderer.render_world(self.screen, self.world, self.custom, self.time_s)
         self._draw_hud()
+        if self.world.stasis > 0:
+            color = (183, 181, 255)
+            pygame.draw.rect(self.screen, color, self.screen.get_rect(), 4)
+            label = self._font_md.render(f"SILENT HOUR   {self.world.stasis:.1f}", True, color)
+            self.screen.blit(label, label.get_rect(center=(SCREEN_WIDTH//2, SCREEN_HEIGHT//2+52)))
 
         if self.mode == "paused":
             veil = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)

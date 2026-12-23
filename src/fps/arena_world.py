@@ -15,7 +15,7 @@ from src.config import PALETTE
 from src.contracts import EnchantmentType, SpellId, WeaponType
 from src.fps.isaac_items import RELIC_CATALOG, IsaacRelic, IsaacSynergyStats
 from src.magic.quests import QuestSystem
-from src.magic.spells import SPELL_CATALOG
+from src.fps.folio import SPELL_CATALOG, ArenaPage, Page, PAGES, RELIC_TIERS, draw_relics
 
 
 # 4 Extended Closed Gothic Cathedral Lairs (28x28 — grand nave, relic chapels & Boss Sanctum!)
@@ -247,7 +247,7 @@ class ArenaTome:
     title: str
     x: float
     y: float
-    spell_id: Optional[SpellId] = None
+    spell_id: Optional[Page] = None
     enchantment: Optional[EnchantmentType] = None
     quest_item: Optional[str] = None
     collected: bool = False
@@ -272,7 +272,7 @@ class ArenaProjectile:
     remaining: float
     source: str  # "player" or "enemy"
     color: tuple[int, int, int]
-    spell_id: Optional[SpellId] = None
+    spell_id: Optional[Page] = None
     z: float = 0.0
     vz: float = 0.0
     gravity: float = 0.0
@@ -314,14 +314,17 @@ class ExplosionBurst:
 class ArenaWorld:
     """ULTRAKILL x Binding of Isaac 3D FPS arena state."""
 
-    def __init__(self, quests: QuestSystem) -> None:
+    def __init__(self, quests: QuestSystem, *, seed: int | None = None) -> None:
         self.quests = quests
         self.grid = np.array([[int(ch) for ch in row] for row in ARENA_LAYOUT], dtype=np.int32)
         self.h, self.w = self.grid.shape
         self.floor_heights = self._build_elevation_map()
         self.layer_index: int = 0
         self.style = StyleTracker()
-        self._rng = random.Random(42)
+        self._rng = random.Random(seed)
+        self.kills = 0
+        self.stasis = 0.0
+        self.arcs = []
 
         # Player 3D kinetic state
         self.player_x: float = 14.0
@@ -348,10 +351,10 @@ class ArenaWorld:
         self.active_weapon: WeaponType = WeaponType.DAGGER
         self.active_enchantment: EnchantmentType = EnchantmentType.EMBER
         self.unlocked_enchantments: list[EnchantmentType] = [EnchantmentType.NONE, EnchantmentType.EMBER]
-        self.unlocked_spells: list[SpellId] = [SpellId.LUMINOUS_QUILL]
-        self.spell_slots: list[Optional[SpellId]] = [SpellId.LUMINOUS_QUILL, None, None, None, None, None]
+        self.unlocked_spells: list[Page] = [SpellId.LUMINOUS_QUILL]
+        self.spell_slots: list[Optional[Page]] = [SpellId.LUMINOUS_QUILL, None, None, None, None, None]
         self.equipped_spell_idx: int = 0
-        self.spell_cooldowns: dict[SpellId, float] = {sid: 0.0 for sid in SpellId}
+        self.spell_cooldowns: dict[Page, float] = {sid: 0.0 for sid in PAGES}
 
         # Isaac Passive Relics & computed Synergy Stats
         self.relics: list[IsaacRelic] = []
@@ -467,10 +470,11 @@ class ArenaWorld:
 
         # Spawn 4 Isaac Treasure Pedestals per layer with uncollected 3D relics
         owned_ids = {r.id for r in self.relics}
-        pool = [r for r in RELIC_CATALOG.values() if r.id not in owned_ids]
-        if len(pool) < 4:
-            pool = list(RELIC_CATALOG.values())
-        self._rng.shuffle(pool)
+        pool = draw_relics(RELIC_CATALOG, owned_ids, self.layer_index, self._rng)
+        self.active_sun = self.active_monstrosity = None
+        self.stasis = 0.0
+        self.arcs.clear()
+        self.projectiles.clear()
         spots = [(10.5, 21.5), (17.5, 21.5), (4.5, 13.5), (23.5, 13.5)]
         self.pedestals = [RelicPedestal(pool[i % len(pool)], sx, sy) for i, (sx, sy) in enumerate(spots)]
         self.player_x, self.player_y = 14.0, 24.5
@@ -497,7 +501,7 @@ class ArenaWorld:
         self.synergy = IsaacSynergyStats.from_relics(self.relics)
         if relic.heal_amount > 0.0:
             self.hp = min(self.max_hp, self.hp + relic.heal_amount)
-        self.item_banner = (relic.name.upper(), relic.tagline, 3.8)
+        self.item_banner = (relic.name.upper(), RELIC_TIERS[relic.id] + "  /  " + relic.tagline, 3.8)
         self.style.add(f"+RELIC: {relic.name.upper()}", 100.0)
 
     def apply_customization(self, custom) -> None:
@@ -507,12 +511,11 @@ class ArenaWorld:
             self.unlocked_enchantments.append(ench)
         self.active_enchantment = ench
         sp = custom.starting_spell
-        if sp not in self.unlocked_spells:
-            self.unlocked_spells.append(sp)
+        self.unlock_spell(sp)
         self.equipped_spell_idx = self.unlocked_spells.index(sp)
 
     def unlock_all_showcase(self) -> None:
-        for sid in SpellId:
+        for sid in PAGES:
             self.unlock_spell(sid)
         for ench in EnchantmentType:
             if ench not in self.unlocked_enchantments:
@@ -523,7 +526,7 @@ class ArenaWorld:
         self.mana = self.max_mana
         self.quests.add_notification("Showcase: All Grand Spells + Isaac Relics Unlocked!", 3.5)
 
-    def unlock_spell(self, spell_id: SpellId) -> bool:
+    def unlock_spell(self, spell_id: Page) -> bool:
         if spell_id not in self.unlocked_spells:
             self.unlocked_spells.append(spell_id)
             if spell_id not in self.spell_slots:
@@ -534,8 +537,11 @@ class ArenaWorld:
             return True
         return False
 
-    def assign_spell_to_slot(self, slot: int, spell_id: SpellId) -> None:
+    def assign_spell_to_slot(self, slot: int, spell_id: Page) -> None:
         if 0 <= slot < len(self.spell_slots) and spell_id in self.unlocked_spells:
+            if spell_id in self.spell_slots:
+                old = self.spell_slots.index(spell_id)
+                self.spell_slots[old] = self.spell_slots[slot]
             self.spell_slots[slot] = spell_id
             self.equipped_spell_idx = self.unlocked_spells.index(spell_id)
 
@@ -558,7 +564,7 @@ class ArenaWorld:
             self.unlocked_enchantments.append(ench)
 
     @property
-    def equipped_spell(self) -> SpellId:
+    def equipped_spell(self) -> Page:
         if not self.unlocked_spells:
             return SpellId.LUMINOUS_QUILL
         return self.unlocked_spells[self.equipped_spell_idx % len(self.unlocked_spells)]
@@ -708,7 +714,7 @@ class ArenaWorld:
         speed: float,
         damage: float,
         color: tuple[int, int, int],
-        spell_id: Optional[SpellId],
+        spell_id: Optional[Page],
     ) -> None:
         count = self.synergy.shot_count
         spread = 0.14 if count > 1 else 0.0
@@ -807,12 +813,45 @@ class ArenaWorld:
         if hits > 0:
             self.style.add("+BRIMSTONE BEAM", 130.0 * hits)
 
+    def clear_path(self, x, y, tx, ty):
+        steps = max(1, math.ceil(math.hypot(tx - x, ty - y) * 10))
+        return all(not self.is_blocked(x + (tx-x)*i/steps, y + (ty-y)*i/steps, 0.04)
+                   for i in range(1, steps + 1))
+
+    def chain_targets(self):
+        x, y = self.player_x, self.player_y
+        targets = []
+        for hop in range(4):
+            candidates = []
+            for e in self.enemies:
+                if e.dead or e in targets:
+                    continue
+                dx, dy = e.x - x, e.y - y
+                d = math.hypot(dx, dy)
+                if d > (5.5 if hop else 13):
+                    continue
+                if not hop and dx*math.cos(self.player_yaw) + dy*math.sin(self.player_yaw) < 0.92*d:
+                    continue
+                if self.clear_path(x, y, e.x, e.y):
+                    candidates.append((d, e))
+            if not candidates:
+                break
+            target = min(candidates, key=lambda pair: pair[0])[1]
+            targets.append(target)
+            x, y = target.x, target.y
+        return targets
+
     def cast_equipped_spell(self, ink_color: tuple[int, int, int]) -> bool:
         sid = self.equipped_spell
         sdef = SPELL_CATALOG[sid]
         if self.spell_cooldowns.get(sid, 0.0) > 0.0 or self.mana < sdef.mana_cost:
             return False
 
+        if sid == ArenaPage.CHAIN:
+            targets = self.chain_targets()
+            if not targets:
+                self.quests.add_notification("Aim at a visible enemy", 1.0)
+                return False
         self.mana -= sdef.mana_cost
         self.spell_cooldowns[sid] = sdef.cooldown / self.synergy.fire_rate_mult
         self.cast_anim_timer = 0.26
@@ -824,15 +863,24 @@ class ArenaWorld:
                 self._fire_brimstone_beam(cos_y, sin_y, 32.0 * dmg_mult)
             else:
                 self._spawn_player_projectile(cos_y, sin_y, 13.5, 30.0 * dmg_mult, ink_color, sid)
+        elif sid == ArenaPage.CHAIN:
+            x, y = self.player_x, self.player_y
+            for hop, target in enumerate(targets):
+                self.arcs.append(ActiveBeam(x, y, target.x, target.y, sdef.accent_color, 0.32, 0.32))
+                self._damage_enemy(target, 48 * dmg_mult * 0.8**hop, EnchantmentType.NONE, "+VESPER")
+                x, y = target.x, target.y
+        elif sid == ArenaPage.STILL:
+            self.stasis = 3.0
+            self.style.add("+SILENCE", 55)
         elif sid == SpellId.GALE_SIGIL:
             self.player_vz = max(self.player_vz, 5.2)
             self.style.add("+GALE VAULT", 60.0)
-            self._spawn_player_projectile(cos_y, sin_y, 8.8, 26.0 * dmg_mult, PALETTE["glyph_silver"], sid)
+            self.explosions.append(ExplosionBurst(self.player_x, self.player_y, 4.8, PALETTE["glyph_silver"], 0.32, 0.32))
             for e in self.enemies:
                 if not e.dead:
                     dx, dy = e.x - self.player_x, e.y - self.player_y
                     d = math.hypot(dx, dy)
-                    if d < 4.8 and d > 0.01:
+                    if 0.01 < d < 4.8 and self.clear_path(self.player_x, self.player_y, e.x, e.y):
                         e.vz = 3.8
                         self._damage_enemy(e, 24.0 * dmg_mult, EnchantmentType.NONE, "+GALE BLAST")
                         nx, ny = e.x + (dx / d) * 1.6, e.y + (dy / d) * 1.6
@@ -852,7 +900,12 @@ class ArenaWorld:
             self.quests.add_notification("SOL INVICTUS — The Sun Descends!", 3.2)
             self.style.add("+SOLAR APOCALYPSE", 320.0)
         elif sid == SpellId.SUMMON_MONSTROSITY:
-            self.active_monstrosity = {"x": self.player_x + cos_y * 4.5, "y": self.player_y + sin_y * 4.5, "timer": 6.5, "slam": 0.0}
+            x, y = self.player_x, self.player_y
+            for _ in range(45):
+                if self.is_blocked(x + cos_y*0.1, y + sin_y*0.1, 0.35):
+                    break
+                x, y = x + cos_y*0.1, y + sin_y*0.1
+            self.active_monstrosity = {"x": x, "y": y, "timer": 2.5}
             self.quests.add_notification("ABYSSUS — Ancient Monstrosity Rises!", 3.2)
             self.style.add("+ABYSSAL DEVOUR", 320.0)
         return True
@@ -899,6 +952,10 @@ class ArenaWorld:
 
         if enemy.hp <= 0.0:
             enemy.dead = True
+            self.kills += 1
+            for page, earned in ((ArenaPage.CHAIN, self.kills == 3), (ArenaPage.STILL, enemy.is_boss)):
+                if earned and self.unlock_spell(page):
+                    self.quests.add_notification(f"{PAGES[page][0]} page acquired: {SPELL_CATALOG[page].name}", 3.0)
             # ULTRAKILL Blood-Fuel: close-range kills heal HP!
             if close_range or math.hypot(enemy.x - self.player_x, enemy.y - self.player_y) < 3.4:
                 self.hp = min(self.max_hp, self.hp + 15.0)
@@ -943,16 +1000,29 @@ class ArenaWorld:
                 self.active_sun = None
 
         if self.active_monstrosity is not None:
-            self.active_monstrosity["timer"] -= dt
-            self.active_monstrosity["slam"] += dt
-            if self.active_monstrosity["slam"] >= 0.85:
-                self.active_monstrosity["slam"] = 0.0
-                for e in self.enemies:
-                    if not e.dead and math.hypot(e.x - self.active_monstrosity["x"], e.y - self.active_monstrosity["y"]) < 9.5:
-                        self._damage_enemy(e, 38.0 * self.synergy.damage_mult, EnchantmentType.NONE, "+ABYSS")
-            if self.active_monstrosity["timer"] <= 0.0:
+            maw = self.active_monstrosity
+            maw["timer"] -= dt
+            for e in self.enemies:
+                dx, dy = maw["x"] - e.x, maw["y"] - e.y
+                d = math.hypot(dx, dy)
+                if e.dead or d > 8 or not self.clear_path(e.x, e.y, maw["x"], maw["y"]):
+                    continue
+                if maw["timer"] <= 0:
+                    if d <= 3.5:
+                        self._damage_enemy(e, 190 * self.synergy.damage_mult, EnchantmentType.NONE, "+DEVOUR")
+                        self.hp = min(self.max_hp, self.hp + 8)
+                elif d > 0.2:
+                    step = min(1, dt * (2 if e.is_boss else 6) / d)
+                    nx, ny = e.x + step * dx, e.y + step * dy
+                    if not self.is_blocked(nx, ny, 0.35):
+                        e.x, e.y = nx, ny
+            if maw["timer"] <= 0:
+                self.explosions.append(ExplosionBurst(maw["x"], maw["y"], 3.5, PALETTE["abyss_crimson"], 0.5, 0.5))
                 self.active_monstrosity = None
 
+        for arc in self.arcs:
+            arc.remaining -= dt
+        self.arcs = [arc for arc in self.arcs if arc.remaining > 0]
         if self.active_halo_timer > 0.0:
             for e in self.enemies:
                 if not e.dead and math.hypot(e.x - self.player_x, e.y - self.player_y) < 2.2:
@@ -970,7 +1040,7 @@ class ArenaWorld:
                 t.collected = True
                 if t.spell_id is not None:
                     self.unlock_spell(t.spell_id)
-                    self.quests.add_notification(f"Tome Acquired: {t.title}", 3.5)
+                    self.quests.add_notification(f"{PAGES[t.spell_id][0]} page: {t.title}", 3.5)
                     self.quests.record_event("tome_collected", t.id, spell_system=self, weapon_system=self)
                 if t.quest_item is not None:
                     self.quests.add_notification(f"Relic Recovered: {t.title}", 3.5)
@@ -979,6 +1049,9 @@ class ArenaWorld:
         # Projectiles (3D trajectories: corkscrew helix, ballistic mortar, 3D homing, tilted orbit, ribbon trails!)
         alive_projs: list[ArenaProjectile] = []
         for p in self.projectiles:
+            if self.stasis > 0 and p.source == "enemy":
+                alive_projs.append(p)
+                continue
             p.remaining -= dt
             p.trail.append((p.x, p.y, p.z))
             if len(p.trail) > 9:
@@ -1063,6 +1136,8 @@ class ArenaWorld:
             if e.dead:
                 continue
             alive_enemies += 1
+            if self.stasis > (2.0 if e.is_boss else 0.0):
+                continue
             e.anim_time += dt
             e.hurt_timer = max(0.0, e.hurt_timer - dt)
             e.attack_cd = max(0.0, e.attack_cd - dt)
@@ -1131,6 +1206,8 @@ class ArenaWorld:
                 e.is_boss or e.kind in ("ink_wraith", "eclipse_warden", "hollow_engraver")
             ):
                 e.windup_timer = 0.42 if e.is_boss else 0.46
+
+        self.stasis = max(0, self.stasis - dt)
 
         # Layer Clear -> Open Golden Descent Gate to next deeper ULTRAKILL Layer!
         if alive_enemies == 0 and self.descent_gate is None:

@@ -179,7 +179,11 @@ def build_solar_halo_mesh() -> trimesh.Trimesh:
 
 def build_orbiting_plate_mesh() -> trimesh.Trimesh:
     """Floating engraved copperplate / scripture tablet (Hollow Engraver & Ink Wraith)."""
-    return trimesh.creation.box(extents=[0.28, 0.42, 0.04])
+    rim = trimesh.creation.annulus(r_min=.132, r_max=.153, height=.026, sections=16)
+    rim.apply_scale([.87, 1.3, 1])
+    lozenge = trimesh.creation.icosphere(subdivisions=1, radius=.10)
+    lozenge.apply_scale([.57, 1.46, .52])
+    return trimesh.util.concatenate([rim, lozenge])
 
 
 RELIC_MODEL_MAP: dict[str, str] = {

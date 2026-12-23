@@ -6,43 +6,37 @@ assign spells into hotbar slots 1-6, inspect live Isaac Relic synergies, and vie
 
 from __future__ import annotations
 
+import math
 from typing import Optional
 import pygame
 
 from src.config import PALETTE
 from src.contracts import EnchantmentType, SpellId, WeaponType
-from src.magic.spells import SPELL_CATALOG
+from src.fps.folio import SPELL_CATALOG, PAGES, Page, TIERS, RELIC_TIERS
 
 
-SPELL_META: dict[SpellId, tuple[str, str, tuple[int, int, int]]] = {
-    SpellId.LUMINOUS_QUILL: ("Helix Lance", "Twin-color corkscrew plasma lance", (110, 232, 255)),
-    SpellId.GALE_SIGIL: ("Rising Vortex", "Emerald-cyan cyclone vault & knockback", (88, 240, 190)),
-    SpellId.IRON_BRAMBLE: ("Thorn Volley", "Molten crimson-amber 3-way ground wave", (255, 118, 62)),
-    SpellId.AEGIS_HALO: ("Astral Ward", "Orbiting golden-violet protective rings", (212, 146, 255)),
-    SpellId.SUMMON_SUN: ("Grand Solar", "Calls down the radiant Sun over the lair", (255, 206, 74)),
-    SpellId.SUMMON_MONSTROSITY: ("Grand Abyss", "Summons an Ancient Rift Monstrosity", (236, 62, 138)),
-}
+SPELL_META = {sid: (tier, desc, TIERS[tier]) for sid, (tier, _, desc) in PAGES.items()}
 
 
 class GrimoireTomeUI:
     """Two-page Illuminated Grimoire for crafting spell builds & inspecting synergies."""
 
     def __init__(self) -> None:
-        self.selected_spell: SpellId = SpellId.LUMINOUS_QUILL
+        self.selected_spell: Page = SpellId.LUMINOUS_QUILL
         self.selected_slot: int = 0
         self.active_tab: str = "build"  # "build" or "quests"
         self._font_title = pygame.font.SysFont("georgia", 24, bold=True)
         self._font_hd = pygame.font.SysFont("georgia", 18, bold=True)
         self._font_md = pygame.font.SysFont("georgia", 15, bold=True)
         self._font_sm = pygame.font.SysFont("georgia", 13)
-        self._spell_rects: dict[SpellId, pygame.Rect] = {}
+        self._spell_rects: dict[Page, pygame.Rect] = {}
         self._slot_rects: list[pygame.Rect] = []
         self._tab_rects: dict[str, pygame.Rect] = {}
         self._ench_rect: Optional[pygame.Rect] = None
         self._weap_rect: Optional[pygame.Rect] = None
 
     def handle_key(self, key: int, world) -> Optional[str]:
-        all_spells = list(SpellId)
+        all_spells = list(PAGES)
         if key in (pygame.K_ESCAPE, pygame.K_TAB, pygame.K_t):
             return "close"
         if key in (pygame.K_LEFT, pygame.K_a):
@@ -72,11 +66,11 @@ class GrimoireTomeUI:
                 self.active_tab = tab_name
                 return None
 
+        if self.active_tab != "build":
+            return None
         for sid, rect in self._spell_rects.items():
             if rect.collidepoint(pos):
                 self.selected_spell = sid
-                if sid in world.unlocked_spells:
-                    world.assign_spell_to_slot(self.selected_slot, sid)
                 return None
 
         for idx, rect in enumerate(self._slot_rects):
@@ -124,7 +118,7 @@ class GrimoireTomeUI:
             ts = self._font_md.render(label, True, PALETTE["solar_gold"] if active else PALETTE["ash_light"])
             surface.blit(ts, (tr.centerx - ts.get_width() // 2, tr.centery - ts.get_height() // 2))
 
-        close_hint = self._font_sm.render("[T / TAB / ESC] Close Tome   |   Click Spell or press [1-6] to equip to Slot", True, PALETTE["parchment"])
+        close_hint = self._font_sm.render("[T / TAB / ESC] Close Tome   |   Select page, then click slot or press 1-6", True, PALETTE["parchment"])
         surface.blit(close_hint, (bx + book_w - close_hint.get_width() - 12, by - 24))
 
         if self.active_tab == "quests":
@@ -136,19 +130,19 @@ class GrimoireTomeUI:
         hdr = self._font_title.render("COLLECTED SPELLS", True, PALETTE["solar_gold"])
         surface.blit(hdr, (lp.left, lp.top))
         sub = self._font_sm.render(
-            f"Unlocked: {len(world.unlocked_spells)}/{len(list(SpellId))}  —  Select a spell, then press [1-6] to bind",
+            f"Unlocked: {len(world.unlocked_spells)}/{len(PAGES)}  —  Select a spell, then press [1-6] to bind",
             True,
             PALETTE["ash_light"],
         )
         surface.blit(sub, (lp.left, lp.top + 30))
 
         self._spell_rects.clear()
-        card_w, card_h = 228, 92
-        for idx, sid in enumerate(SpellId):
+        card_w, card_h = 228, 83
+        for idx, sid in enumerate(PAGES):
             col_i = idx % 2
             row_i = idx // 2
             cx = lp.left + col_i * (card_w + 14)
-            cy = lp.top + 62 + row_i * (card_h + 12)
+            cy = lp.top + 62 + row_i * (card_h + 10)
             cr = pygame.Rect(cx, cy, card_w, card_h)
             self._spell_rects[sid] = cr
 
@@ -162,28 +156,25 @@ class GrimoireTomeUI:
             border_c = accent if is_sel else (PALETTE["solar_gold"] if unlocked else PALETTE["slate_etch"])
             pygame.draw.rect(surface, border_c, cr, 2 if is_sel else 1)
 
-            # Multicolor glowing orb emblem (smooth circles, zero triangles)
-            em_pos = (cr.left + 26, cr.top + 30)
-            if unlocked:
-                pygame.draw.circle(surface, accent, em_pos, 14)
-                pygame.draw.circle(surface, PALETTE["solar_white"], em_pos, 6)
-                pygame.draw.circle(surface, PALETTE["solar_gold"], em_pos, 17, 1)
-            else:
-                pygame.draw.circle(surface, (46, 42, 52), em_pos, 14, 2)
-
-            short_name = sdef.name.split(",")[0]
-            title = short_name if unlocked else "Locked Grimoire Page"
-            surface.blit(self._font_md.render(title, True, PALETTE["vellum"] if unlocked else PALETTE["slate_etch"]), (cr.left + 48, cr.top + 10))
-            surface.blit(self._font_sm.render(traj_tag if unlocked else "Find Tome / Quest", True, accent if unlocked else PALETTE["ash_light"]), (cr.left + 48, cr.top + 32))
-            if unlocked:
-                stats_txt = f"INK {int(sdef.mana_cost)} | CD {sdef.cooldown:.1f}s"
-                surface.blit(self._font_sm.render(stats_txt, True, PALETTE["parchment"]), (cr.left + 12, cr.top + 62))
-            else:
-                surface.blit(self._font_sm.render("Explore Lair / Slay Bosses", True, (110, 102, 118)), (cr.left + 12, cr.top + 62))
+            # A distinct engraved seal per page, with a separate rarity label.
+            center = (cx + 25, cy + 29)
+            stroke = accent if unlocked else (121, 111, 112)
+            pygame.draw.circle(surface, stroke, center, 16, 1)
+            for i in range(3 + idx):
+                angle = math.tau * i / (3 + idx)
+                end = (center[0] + 13*math.cos(angle), center[1] + 13*math.sin(angle))
+                pygame.draw.line(surface, stroke, center, end, 2)
+            pygame.draw.circle(surface, bg, center, 5)
+            pygame.draw.circle(surface, stroke, center, 4, 1)
+            title = sdef.name.split(",")[0]
+            surface.blit(self._font_md.render(title, True, PALETTE["vellum"] if unlocked else (174, 161, 157)), (cx+48, cy+9))
+            surface.blit(self._font_sm.render(traj_tag.upper(), True, accent), (cx+48, cy+31))
+            hint = f"{int(sdef.mana_cost)} ink    /    {sdef.cooldown:g} s" if unlocked else "Locked  /  " + PAGES[sid][1]
+            surface.blit(self._font_sm.render(hint, True, PALETTE["parchment"]), (cx+12, cy+57))
 
         # Active Hotbar Slots [1-6] at bottom of Left Page
         sb_y = lp.bottom - 94
-        surface.blit(self._font_hd.render("ACTIVE SPELL BUILD HOTBAR (Click slot or press 1-6):", True, PALETTE["parchment"]), (lp.left, sb_y))
+        surface.blit(self._font_hd.render("BIND TO SLOT   /   Click or press 1-6", True, PALETTE["parchment"]), (lp.left, sb_y))
         self._slot_rects.clear()
         sw, sh = 74, 58
         for i in range(6):
@@ -216,13 +207,13 @@ class GrimoireTomeUI:
         det_r = pygame.Rect(rp.left, rp.top + 38, rp.width, 108)
         pygame.draw.rect(surface, (20, 16, 24), det_r)
         pygame.draw.rect(surface, accent if unlocked else PALETTE["slate_etch"], det_r, 1)
-        surface.blit(self._font_hd.render(sdef.name if unlocked else "???", True, accent if unlocked else PALETTE["slate_etch"]), (det_r.left + 12, det_r.top + 8))
-        surface.blit(self._font_sm.render(f"Trajectory: {traj_tag} — {desc}", True, PALETTE["vellum"]), (det_r.left + 12, det_r.top + 34))
+        surface.blit(self._font_hd.render(sdef.name.split(",")[0] + "   /   " + traj_tag, True, accent if unlocked else PALETTE["slate_etch"]), (det_r.left + 12, det_r.top + 8))
+        surface.blit(self._font_sm.render(desc, True, PALETTE["vellum"]), (det_r.left + 12, det_r.top + 34))
         syn = world.synergy
         eff_cd = sdef.cooldown / max(0.2, syn.fire_rate_mult)
         surface.blit(
             self._font_sm.render(
-                f"Effective Shots: {syn.shot_count}  |  Damage Mult: x{syn.damage_mult:.2f}  |  Cooldown: {eff_cd:.2f}s",
+                f"Ink {sdef.mana_cost:g}    /    Cooldown {eff_cd:.2f} s    /    Build damage x{syn.damage_mult:.2f}",
                 True,
                 PALETTE["solar_gold"],
             ),
@@ -230,15 +221,15 @@ class GrimoireTomeUI:
         )
         mod_tags = []
         if syn.brimstone:
-            mod_tags.append("Brimstone Laser")
+            mod_tags.append("Beam")
         if syn.homing:
-            mod_tags.append("3D Homing")
+            mod_tags.append("Homing")
         if syn.explosive:
-            mod_tags.append("Ballistic Meteor")
+            mod_tags.append("Blast")
         if syn.orbiting:
-            mod_tags.append("Planetary Orbit")
+            mod_tags.append("Orbit")
         surface.blit(
-            self._font_sm.render("Active Modifiers: " + (", ".join(mod_tags) if mod_tags else "None yet — collect Relics!"), True, PALETTE["parchment"]),
+            self._font_sm.render(f"Shot build x{syn.shot_count}   /   " + (", ".join(mod_tags) if mod_tags else "No modifiers"), True, PALETTE["parchment"]),
             (det_r.left + 12, det_r.top + 80),
         )
 
@@ -263,18 +254,18 @@ class GrimoireTomeUI:
         if not world.relics:
             surface.blit(self._font_sm.render("No relics claimed yet. Gather 3D artifacts from cathedral pedestals.", True, PALETTE["ash_light"]), (rp.left, ry))
         else:
-            for r_idx, rel in enumerate(world.relics[:8]):
-                row_y = ry + r_idx * 34
-                box = pygame.Rect(rp.left, row_y, 28, 28)
+            for r_idx, rel in enumerate(world.relics[-10:]):
+                row_y = ry + r_idx * 28
+                box = pygame.Rect(rp.left, row_y, 26, 26)
                 pygame.draw.rect(surface, (18, 16, 22), box)
-                pygame.draw.rect(surface, rel.color, box, 1)
+                pygame.draw.rect(surface, TIERS[RELIC_TIERS[rel.id]], box, 2)
                 ispr = item_sprites.get(rel.id)
                 if ispr is not None:
                     surface.blit(pygame.transform.smoothscale(ispr, (24, 24)), (box.left + 2, box.top + 2))
                 else:
                     pygame.draw.circle(surface, rel.color, box.center, 8)
                 surface.blit(self._font_md.render(rel.name, True, rel.color), (rp.left + 38, row_y + 2))
-                surface.blit(self._font_sm.render(f"— {rel.tagline}", True, PALETTE["ash_light"]), (rp.left + 200, row_y + 4))
+                surface.blit(self._font_sm.render(f"{RELIC_TIERS[rel.id]} / {rel.tagline}", True, PALETTE["ash_light"]), (rp.left + 200, row_y + 4))
 
     def _draw_quests_pages(self, surface: pygame.Surface, book_r: pygame.Rect, quests) -> None:
         y = book_r.top + 28
