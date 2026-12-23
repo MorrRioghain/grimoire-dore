@@ -428,44 +428,46 @@ class DoreRenderer:
 
         kind = (tile_kind or "stone").lower()
         if kind in ("pillar", "gothic_pillar"):
-            pygame.draw.rect(surface, PALETTE["charcoal"], srect)
-            self._tile_pattern(surface, srect, "horizontal")
-            # Vertical fluting grooves
-            for fx in range(srect.left + 6, srect.right - 4, 8):
-                pygame.draw.line(surface, PALETTE["ink_void"], (fx, srect.top), (fx, srect.bottom), 1)
-                pygame.draw.line(surface, PALETTE["stone_mid"], (fx + 2, srect.top), (fx + 2, srect.bottom), 1)
-            # Carved capital & base plinth
-            cap = pygame.Rect(srect.left - 3, srect.top, srect.width + 6, min(10, srect.height))
-            base = pygame.Rect(srect.left - 3, srect.bottom - min(10, srect.height), srect.width + 6, min(10, srect.height))
-            pygame.draw.rect(surface, PALETTE["stone_mid"], cap)
-            pygame.draw.rect(surface, PALETTE["ink_void"], cap, 1)
-            pygame.draw.rect(surface, PALETTE["stone_mid"], base)
-            pygame.draw.rect(surface, PALETTE["ink_void"], base, 1)
-            pygame.draw.rect(surface, PALETTE["ink_void"], srect, 1)
-        elif kind in ("platform", "oneway"):
-            h = min(18, max(8, srect.height))
-            slab = pygame.Rect(srect.left, srect.top, srect.width, h)
-            vslab = slab.clip(surface.get_rect())
-            if self.atlas.tile_stone is not None and vslab.width > 0 and vslab.height > 0:
-                self._blit_tiled_surface(surface, vslab, self.atlas.tile_stone)
+            if self.atlas.tile_pillar is not None:
+                self._blit_tiled_surface(surface, vrect, self.atlas.tile_pillar)
             else:
+                pygame.draw.rect(surface, PALETTE["charcoal"], vrect)
+                self._tile_pattern(surface, vrect, "horizontal")
+                for fx in range(srect.left + 6, srect.right - 4, 8):
+                    if vrect.left <= fx <= vrect.right:
+                        pygame.draw.line(surface, PALETTE["ink_void"], (fx, vrect.top), (fx, vrect.bottom), 1)
+                        pygame.draw.line(surface, PALETTE["stone_mid"], (fx + 2, vrect.top), (fx + 2, vrect.bottom), 1)
+            # Carved capital & base plinth
+            cap = pygame.Rect(srect.left - 4, srect.top, srect.width + 8, min(12, srect.height))
+            base = pygame.Rect(srect.left - 4, srect.bottom - min(12, srect.height), srect.width + 8, min(12, srect.height))
+            if cap.colliderect(vrect):
+                pygame.draw.rect(surface, PALETTE["stone_mid"], cap)
+                pygame.draw.rect(surface, PALETTE["ink_void"], cap, 2)
+                pygame.draw.line(surface, PALETTE["parchment"], (cap.left, cap.top + 1), (cap.right, cap.top + 1), 1)
+            if base.colliderect(vrect):
+                pygame.draw.rect(surface, PALETTE["stone_mid"], base)
+                pygame.draw.rect(surface, PALETTE["ink_void"], base, 2)
+            pygame.draw.rect(surface, PALETTE["ink_void"], vrect, 1)
+        elif kind in ("platform", "oneway"):
+            if self.atlas.tile_platform is not None:
+                pw, ph = self.atlas.tile_platform.get_size()
+                slab = pygame.Rect(srect.left, srect.top, srect.width, ph)
+                vslab = slab.clip(surface.get_rect())
+                if vslab.width > 0 and vslab.height > 0:
+                    old_clip = surface.get_clip()
+                    surface.set_clip(vslab)
+                    start_x = srect.left + max(0, ((vslab.left - srect.left) // pw)) * pw
+                    for bx in range(start_x, vslab.right, pw):
+                        surface.blit(self.atlas.tile_platform, (bx, srect.top))
+                    surface.set_clip(old_clip)
+            else:
+                h = min(18, max(8, srect.height))
+                slab = pygame.Rect(srect.left, srect.top, srect.width, h)
+                vslab = slab.clip(surface.get_rect())
                 pygame.draw.rect(surface, PALETTE["slate_etch"], vslab)
                 self._tile_pattern(surface, vslab, "diagonal")
-            pygame.draw.line(surface, PALETTE["parchment"], (vslab.left, vslab.top), (vslab.right, vslab.top), 2)
-            pygame.draw.line(surface, PALETTE["ink_void"], (vslab.left, vslab.bottom), (vslab.right, vslab.bottom), 2)
-            # Carved Gothic corbel brackets beneath ledge
-            for bx in range(max(slab.left + 12, vslab.left - 12), min(slab.right - 8, vslab.right + 12), 42):
-                pygame.draw.polygon(
-                    surface,
-                    PALETTE["ink_deep"],
-                    [(bx, slab.bottom), (bx + 12, slab.bottom), (bx + 6, slab.bottom + 10)],
-                )
-                pygame.draw.polygon(
-                    surface,
-                    PALETTE["stone_mid"],
-                    [(bx, slab.bottom), (bx + 12, slab.bottom), (bx + 6, slab.bottom + 10)],
-                    1,
-                )
+                pygame.draw.line(surface, PALETTE["parchment"], (vslab.left, vslab.top), (vslab.right, vslab.top), 2)
+                pygame.draw.line(surface, PALETTE["ink_void"], (vslab.left, vslab.bottom), (vslab.right, vslab.bottom), 2)
         elif kind == "altar":
             if self.atlas.tile_stone is not None:
                 self._blit_tiled_surface(surface, vrect, self.atlas.tile_stone)
@@ -513,6 +515,104 @@ class DoreRenderer:
             for x in range(target_rect.left, target_rect.right, tw):
                 surface.blit(tile, (x, y))
         surface.set_clip(old_clip)
+
+    # ------------------------------------------------------------------
+    # Environmental Map Props, Gothic Portal Arches & Volumetric God-Rays
+    # ------------------------------------------------------------------
+    def draw_map_prop(
+        self,
+        surface: pygame.Surface,
+        prop: dict[str, Any],
+        camera: Camera,
+        time_s: float,
+    ) -> None:
+        """Render a Gustave Dore / Trench Crusade environmental prop with subtle motion."""
+        kind = str(prop.get("kind", ""))
+        sx, sy = camera.world_to_screen(float(prop.get("x", 0.0)), float(prop.get("y", 0.0)))
+        if sx < -200 or sx > self.width + 200 or sy < -240 or sy > self.height + 240:
+            return
+        sprite = self.atlas.get_prop(kind, bool(prop.get("flip", False)))
+        if sprite is None:
+            return
+
+        anchor = str(prop.get("anchor", "bottom"))
+        draw_surf = sprite
+        if kind == "banner":
+            sway = math.sin(time_s * 1.9 + float(prop.get("x", 0.0)) * 0.01) * 3.5
+            draw_surf = pygame.transform.rotate(sprite, sway)
+        elif kind == "bell":
+            sway = math.sin(time_s * 1.2 + float(prop.get("x", 0.0)) * 0.008) * 5.0
+            draw_surf = pygame.transform.rotate(sprite, sway)
+
+        if anchor == "top":
+            dest = draw_surf.get_rect(midtop=(sx, sy))
+        else:
+            dest = draw_surf.get_rect(midbottom=(sx, sy))
+        surface.blit(draw_surf, dest)
+
+        if kind == "candelabra":
+            # Flickering candlelight glow on top of candelabra
+            flicker = 1.0 + math.sin(time_s * 13.0 + float(prop.get("x", 0.0))) * 0.14
+            glow = self._get_radial_glow(int(48 * flicker), PALETTE["solar_gold"])
+            surface.blit(
+                glow,
+                (sx - glow.get_width() // 2, dest.top + 16 - glow.get_height() // 2),
+                special_flags=pygame.BLEND_RGB_ADD,
+            )
+
+    def draw_portal_arch(
+        self,
+        surface: pygame.Surface,
+        portal: Any,
+        camera: Camera,
+        time_s: float,
+    ) -> None:
+        """Render a pointed Gothic cathedral doorway marking a room transition."""
+        prect = camera.apply_rect(portal.rect)
+        if prect.right < -80 or prect.left > self.width + 80:
+            return
+        arch = self.atlas.get_prop("portal_arch")
+        if arch is not None:
+            dest = arch.get_rect(midbottom=(prect.centerx, prect.bottom + 2))
+            pulse = int(40 + 18 * math.sin(time_s * 3.0))
+            glow = self._get_radial_glow(64, PALETTE["glyph_silver"])
+            surface.blit(
+                glow,
+                (prect.centerx - glow.get_width() // 2, prect.centery - glow.get_height() // 2),
+                special_flags=pygame.BLEND_RGB_ADD,
+            )
+            surface.blit(arch, dest)
+            # Shimmering threshold runes inside doorway
+            ry = prect.centery + int(math.sin(time_s * 2.4) * 8)
+            pygame.draw.circle(surface, PALETTE["solar_gold"], (prect.centerx, ry), 8, 1)
+            pygame.draw.circle(surface, (pulse + 160, pulse + 180, pulse + 190), (prect.centerx, ry), 3)
+        else:
+            pygame.draw.rect(surface, PALETTE["ink_void"], prect)
+            pygame.draw.rect(surface, PALETTE["glyph_silver"], prect, 2)
+
+    def draw_atmosphere_overlay(
+        self,
+        surface: pygame.Surface,
+        camera: Camera,
+        zone_id: str,
+        time_s: float,
+    ) -> None:
+        """Subtle diagonal Gustave Dore volumetric god-rays and drifting floor mist."""
+        self._sun_ray_surf.fill((0, 0, 0, 0))
+        ray_col = PALETTE["solar_gold"] if zone_id == "belfry_of_eclipses" else PALETTE["parchment"]
+        if zone_id == "abyssal_ossuary":
+            ray_col = PALETTE["abyss_crimson"]
+        # 3 wide diagonal shafts of cathedral light scrolling slowly with parallax
+        for idx, base_x in enumerate((260, 760, 1220)):
+            rx = int((base_x - camera.x * 0.22 + math.sin(time_s * 0.4 + idx) * 18) % (self.width + 360)) - 180
+            pts = [
+                (rx, 0),
+                (rx + 120, 0),
+                (rx - 140, self.height),
+                (rx - 300, self.height),
+            ]
+            pygame.draw.polygon(self._sun_ray_surf, (*ray_col, 14), pts)
+        surface.blit(self._sun_ray_surf, (0, 0))
 
     # ------------------------------------------------------------------
     # Air Sigil Platform (Witch Hat Atelier ink-drawn mid-air footing)

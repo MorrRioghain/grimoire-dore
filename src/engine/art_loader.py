@@ -19,7 +19,11 @@ class DoreArtAtlas:
         self._flipped: dict[str, pygame.Surface] = {}
         self._silhouettes: dict[tuple[str, bool, tuple[int, int, int]], pygame.Surface] = {}
         self._zone_plates: dict[str, pygame.Surface] = {}
+        self._props: dict[str, pygame.Surface] = {}
+        self._props_flipped: dict[str, pygame.Surface] = {}
         self.tile_stone: Optional[pygame.Surface] = None
+        self.tile_platform: Optional[pygame.Surface] = None
+        self.tile_pillar: Optional[pygame.Surface] = None
         self._load_all()
 
     def _safe_load(self, filename: str, alpha: bool = True) -> Optional[pygame.Surface]:
@@ -66,6 +70,29 @@ class DoreArtAtlas:
                 self._zone_plates[zkey] = surf
 
         self.tile_stone = self._safe_load("tile_stone.png", alpha=False)
+        self.tile_platform = self._safe_load("tile_platform.png", alpha=True)
+        self.tile_pillar = self._safe_load("tile_pillar.png", alpha=False)
+
+        prop_files = {
+            "ossuary_alcove": "prop_ossuary_alcove.png",
+            "candelabra": "prop_candelabra.png",
+            "banner": "prop_banner.png",
+            "iron_gate": "prop_iron_gate.png",
+            "bookshelf": "prop_bookshelf.png",
+            "bell": "prop_bell.png",
+            "rubble": "prop_rubble.png",
+            "portal_arch": "prop_portal_arch.png",
+        }
+        for pkey, fname in prop_files.items():
+            surf = self._safe_load(fname, alpha=True)
+            if surf is not None:
+                self._props[pkey] = surf
+                self._props_flipped[pkey] = pygame.transform.flip(surf, True, False)
+
+    def get_prop(self, key: str, flip: bool = False) -> Optional[pygame.Surface]:
+        if key not in self._props:
+            return None
+        return self._props_flipped[key] if flip else self._props[key]
 
     def get_sprite(self, key: str, facing: int = 1) -> Optional[pygame.Surface]:
         """Return sprite oriented toward `facing` (+1 right, -1 left)."""

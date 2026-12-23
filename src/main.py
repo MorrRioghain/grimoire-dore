@@ -465,11 +465,14 @@ class Game:
         for rect, tile_kind in room.tile_visuals:
             self.renderer.draw_tile(self.screen, rect, tile_kind, self.camera)
 
-        # Portal archways
+        # Environmental Gothic props (background layer: alcoves, bookshelves, banners, candelabras, bells, iron gates)
+        for prop in room.props:
+            if prop.get("layer", "bg") == "bg":
+                self.renderer.draw_map_prop(self.screen, prop, self.camera, self.time_s)
+
+        # Pointed Gothic portal archways
         for portal in room.portals:
-            prect = self.camera.apply_rect(portal.rect)
-            pygame.draw.rect(self.screen, PALETTE["ink_void"], prect)
-            pygame.draw.rect(self.screen, PALETTE["glyph_silver"], prect, 2)
+            self.renderer.draw_portal_arch(self.screen, portal, self.camera, self.time_s)
 
         for sigil in self.player.air_sigils:
             self.renderer.draw_air_sigil(self.screen, sigil, self.camera, self.time_s)
@@ -488,6 +491,9 @@ class Game:
         self.renderer.draw_mage(self.screen, self.player, self.camera, self.time_s)
         self.renderer.draw_spell_effects(self.screen, self.spells, self.camera, self.time_s)
         self.particles.draw(self.screen, self.camera)
+
+        # Subtle diagonal Gustave Dore volumetric god-rays
+        self.renderer.draw_atmosphere_overlay(self.screen, self.camera, room.id, self.time_s)
 
         # Dynamic Chiaroscuro Lighting
         lights: list[LightSource] = []

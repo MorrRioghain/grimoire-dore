@@ -33,6 +33,7 @@ class Room:
     tomes: list[TomePickup] = field(default_factory=list)
     npcs: list[NPCData] = field(default_factory=list)
     lights: list[LightSource] = field(default_factory=list)
+    props: list[dict] = field(default_factory=list)
 
     def active_boss(self) -> Optional[Enemy]:
         for enemy in self.enemies:
@@ -55,6 +56,20 @@ def _add_oneway(room: Room, x: int, y: int, w: int, h: int = 18, tile_kind: str 
 
 def _add_decor(room: Room, x: int, y: int, w: int, h: int, tile_kind: str) -> None:
     room.tile_visuals.append((pygame.Rect(x, y, w, h), tile_kind))
+
+
+def _add_prop(
+    room: Room,
+    kind: str,
+    x: float,
+    y: float,
+    anchor: str = "bottom",
+    flip: bool = False,
+    layer: str = "bg",
+) -> None:
+    room.props.append(
+        {"kind": kind, "x": float(x), "y": float(y), "anchor": anchor, "flip": flip, "layer": layer}
+    )
 
 
 def _build_nave_of_ash() -> Room:
@@ -178,6 +193,22 @@ def _build_nave_of_ash() -> Room:
             LightSource(130.0, 290.0, 230.0, PALETTE["solar_gold"], 0.82, 0.07),
         ]
     )
+
+    # Curated Gustave Dore / Trench Crusade architectural props
+    floor_y = h - 96
+    _add_prop(room, "candelabra", 150, floor_y)
+    _add_prop(room, "ossuary_alcove", 295, floor_y)
+    _add_prop(room, "candelabra", 510, floor_y)
+    _add_prop(room, "candelabra", 812, floor_y)
+    _add_prop(room, "iron_gate", 980, floor_y)
+    _add_prop(room, "rubble", 1140, floor_y)
+    _add_prop(room, "ossuary_alcove", 1360, floor_y, flip=True)
+    _add_prop(room, "candelabra", 1510, floor_y)
+    _add_prop(room, "iron_gate", 1760, floor_y)
+    _add_prop(room, "rubble", 1920, floor_y, flip=True)
+    _add_prop(room, "candelabra", 2100, floor_y)
+    for bx in (260, 660, 1080, 1480, 1880):
+        _add_prop(room, "banner", bx, 48, anchor="top")
     return room
 
 
@@ -322,6 +353,17 @@ def _build_sunken_scriptorium() -> Room:
             LightSource(2080.0, 810.0, 220.0, PALETTE["abyss_crimson"], 0.78, 0.07),
         ]
     )
+
+    # Scriptorium chained grimoire bookshelves, archive candelabras, and iron gates
+    floor_y = h - 96
+    for sx in (230, 500, 790, 1010, 1270, 1470, 1690, 1930):
+        _add_prop(room, "bookshelf", sx, floor_y, flip=(sx % 40 == 0))
+    for cx in (360, 910, 1380, 1820):
+        _add_prop(room, "candelabra", cx, floor_y)
+    _add_prop(room, "iron_gate", 1640, floor_y)
+    _add_prop(room, "rubble", 710, floor_y)
+    for bx in (420, 1140, 1780):
+        _add_prop(room, "banner", bx, 48, anchor="top")
     return room
 
 
@@ -442,6 +484,19 @@ def _build_belfry_of_eclipses() -> Room:
             LightSource(840.0, 340.0, 380.0, PALETTE["solar_white"], 0.95, 0.07),
         ]
     )
+
+    # Belfry colossal suspended bronze eclipse bells, banners, and arena candelabras
+    floor_y = h - 96
+    _add_prop(room, "candelabra", 260, floor_y)
+    _add_prop(room, "iron_gate", 460, floor_y)
+    _add_prop(room, "rubble", 680, floor_y)
+    _add_prop(room, "candelabra", 940, floor_y)
+    _add_prop(room, "ossuary_alcove", 1180, floor_y)
+    _add_prop(room, "bell", 540, 48, anchor="top")
+    _add_prop(room, "bell", 1120, 48, anchor="top")
+    _add_prop(room, "bell", 840, 620, anchor="top")
+    for bx in (320, 840, 1360):
+        _add_prop(room, "banner", bx, 48, anchor="top")
     return room
 
 
@@ -520,6 +575,19 @@ def _build_abyssal_ossuary() -> Room:
             LightSource(1350.0, 520.0, 240.0, PALETTE["abyss_violet"], 0.78, 0.07),
         ]
     )
+
+    # Abyssal Ossuary skull alcoves, spiked iron gates, candelabras, and crypt banners
+    floor_y = h - 96
+    for ox in (260, 640, 960, 1320, 1680):
+        _add_prop(room, "ossuary_alcove", ox, floor_y, flip=(ox % 80 == 0))
+    for gx in (450, 1140, 1840):
+        _add_prop(room, "iron_gate", gx, floor_y)
+    for cx in (190, 820, 1220, 1560, 1960):
+        _add_prop(room, "candelabra", cx, floor_y)
+    _add_prop(room, "rubble", 1040, floor_y)
+    _add_prop(room, "rubble", 1480, floor_y, flip=True)
+    for bx in (360, 920, 1440, 1820):
+        _add_prop(room, "banner", bx, 48, anchor="top")
     return room
 
 
