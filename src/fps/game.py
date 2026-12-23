@@ -13,6 +13,10 @@ from src.engine.art_loader import DoreArtAtlas
 from src.fps.arena_world import ArenaWorld
 from src.fps.customization import CharacterCustomization, CustomizationUI
 from src.fps.raycaster import FPSRenderer
+try:
+    from src.fps.gl_renderer import ModernGL3DRenderer
+except Exception:
+    ModernGL3DRenderer = None  # type: ignore
 from src.magic.quests import QuestSystem
 from src.magic.spells import SPELL_CATALOG
 
@@ -58,7 +62,13 @@ class FPSGame:
         self.quests = QuestSystem()
         self.world = ArenaWorld(self.quests)
         self.world.apply_customization(self.custom)
-        self.renderer = FPSRenderer(SCREEN_WIDTH, SCREEN_HEIGHT, self.atlas)
+        if ModernGL3DRenderer is not None:
+            try:
+                self.renderer = ModernGL3DRenderer(SCREEN_WIDTH, SCREEN_HEIGHT, self.atlas)
+            except Exception:
+                self.renderer = FPSRenderer(SCREEN_WIDTH, SCREEN_HEIGHT, self.atlas)
+        else:
+            self.renderer = FPSRenderer(SCREEN_WIDTH, SCREEN_HEIGHT, self.atlas)
 
         self._font_lg = pygame.font.SysFont("georgia", 24, bold=True)
         self._font_md = pygame.font.SysFont("georgia", 18, bold=True)
