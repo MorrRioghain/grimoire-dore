@@ -17,6 +17,7 @@ from src.contracts import (
     TomePickup,
     WeaponType,
 )
+from src.engine.art_loader import DoreArtAtlas
 from src.engine.camera import Camera
 
 
@@ -51,6 +52,8 @@ class DoreRenderer:
         self._frame_overlay: pygame.Surface = self._bake_engraving_frame()
         self._ash_seeds: list[tuple[float, float, float, float]] = self._init_ash_seeds()
         self._last_mage_world_pos: tuple[float, float] | None = None
+        self.atlas: DoreArtAtlas = DoreArtAtlas()
+        self._flipped_bg_cache: dict[str, pygame.Surface] = {}
 
     # ------------------------------------------------------------------
     # Pre-baked procedural textures (woodcut hatching, vignette, paper)
@@ -221,7 +224,32 @@ class DoreRenderer:
         zone_id: str,
         time_s: float,
     ) -> None:
-        """Render multi-layer Gustave Dore gothic cathedral/eclipse parallax backdrop."""
+        """Render Gustave Dore gothic cathedral/ossuary engraving plate with parallax & ash."""
+        plate = self.atlas.get_zone_plate(zone_id)
+        w, h = self.width, self.height
+        if plate is not None:
+            pw, ph = plate.get_size()
+            if pw != w or ph != h:
+                plate = pygame.transform.smoothscale(plate, (w, h))
+            flipped = self._flipped_bg_cache.get(zone_id)
+            if flipped is None or flipped.get_size() != (w, h):
+                flipped = pygame.transform.flip(plate, True, False)
+                self._flipped_bg_cache[zone_id] = flipped
+            # Mirror-seamless horizontal parallax across the 2*w span
+            span = w * 2
+            ox = int(camera.x * 0.14) % span
+            oy = max(-36, min(36, int(-camera.y * 0.04)))
+            surface.blit(plate, (-ox, oy))
+            surface.blit(flipped, (w - ox, oy))
+            if span - ox < w:
+                surface.blit(plate, (span - ox, oy))
+            # Subtle drifting engraved ash motes
+            for sx_n, sy_n, speed, radius in self._ash_seeds:
+                ax = int((sx_n * w - camera.x * 0.25 - time_s * speed * 14.0) % w)
+                ay = int((sy_n * h + time_s * speed * 18.0) % h)
+                pygame.draw.circle(surface, PALETTE["parchment"], (ax, ay), max(1, int(radius)))
+            return
+
         backdrop = self._get_zone_backdrop(zone_id)
         surface.blit(backdrop, (0, 0))
 
@@ -412,44 +440,76 @@ class DoreRenderer:
             pygame.draw.rect(surface, PALETTE["ink_void"], base, 1)
             pygame.draw.rect(surface, PALETTE["ink_void"], srect, 1)
         elif kind in ("platform", "oneway"):
-            h = min(14, max(6, srect.height))
+            h = min(18, max(8, srect.height))
             slab = pygame.Rect(srect.left, srect.top, srect.width, h)
-            pygame.draw.rect(surface, PALETTE["slate_etch"], slab)
-            self._tile_pattern(surface, slab, "diagonal")
-            pygame.draw.line(surface, PALETTE["parchment"], (slab.left, slab.top), (slab.right, slab.top), 2)
-            pygame.draw.line(surface, PALETTE["ink_void"], (slab.left, slab.bottom), (slab.right, slab.bottom), 2)
-            # Corbel brackets beneath ledge
-            for bx in range(slab.left + 12, slab.right - 8, 36):
+            vslab = slab.clip(surface.get_rect())
+            if self.atlas.tile_stone is not None and vslab.width > 0 and vslab.height > 0:
+                self._blit_tiled_surface(surface, vslab, self.atlas.tile_stone)
+            else:
+                pygame.draw.rect(surface, PALETTE["slate_etch"], vslab)
+                self._tile_pattern(surface, vslab, "diagonal")
+            pygame.draw.line(surface, PALETTE["parchment"], (vslab.left, vslab.top), (vslab.right, vslab.top), 2)
+            pygame.draw.line(surface, PALETTE["ink_void"], (vslab.left, vslab.bottom), (vslab.right, vslab.bottom), 2)
+            # Carved Gothic corbel brackets beneath ledge
+            for bx in range(max(slab.left + 12, vslab.left - 12), min(slab.right - 8, vslab.right + 12), 42):
                 pygame.draw.polygon(
                     surface,
-                    PALETTE["charcoal"],
-                    [(bx, slab.bottom), (bx + 10, slab.bottom), (bx + 5, slab.bottom + 8)],
+                    PALETTE["ink_deep"],
+                    [(bx, slab.bottom), (bx + 12, slab.bottom), (bx + 6, slab.bottom + 10)],
+                )
+                pygame.draw.polygon(
+                    surface,
+                    PALETTE["stone_mid"],
+                    [(bx, slab.bottom), (bx + 12, slab.bottom), (bx + 6, slab.bottom + 10)],
+                    1,
                 )
         elif kind == "altar":
-            pygame.draw.rect(surface, PALETTE["charcoal"], srect)
-            self._tile_pattern(surface, srect, "cross")
+            if self.atlas.tile_stone is not None:
+                self._blit_tiled_surface(surface, vrect, self.atlas.tile_stone)
+            else:
+                pygame.draw.rect(surface, PALETTE["charcoal"], vrect)
+                self._tile_pattern(surface, vrect, "cross")
             pygame.draw.rect(surface, PALETTE["parchment"], srect, 2)
-            # Inlaid solar/glyph crest in center
             cx, cy = srect.center
             r = max(6, min(srect.width, srect.height) // 3)
             pygame.draw.circle(surface, PALETTE["solar_gold"], (cx, cy), r, 1)
             pygame.draw.line(surface, PALETTE["solar_gold"], (cx - r - 4, cy), (cx + r + 4, cy), 1)
             pygame.draw.line(surface, PALETTE["solar_gold"], (cx, cy - r - 4), (cx, cy + r + 4), 1)
-            pygame.draw.line(surface, PALETTE["vellum"], (srect.left, srect.top), (srect.right, srect.top), 2)
+            pygame.draw.line(surface, PALETTE["vellum"], (vrect.left, srect.top), (vrect.right, srect.top), 2)
         else:
-            # Solid carved ashlar stone
-            pygame.draw.rect(surface, PALETTE["charcoal"], srect)
-            self._tile_pattern(surface, srect, "cross")
-            # Ashlar stone block joints
+            # Solid carved Dore masonry stone
+            if self.atlas.tile_stone is not None:
+                self._blit_tiled_surface(surface, vrect, self.atlas.tile_stone)
+            else:
+                pygame.draw.rect(surface, PALETTE["charcoal"], vrect)
+                self._tile_pattern(surface, vrect, "cross")
+            # Ashlar stone block joints clipped to viewport
             bh = 24
-            for row_i, by in enumerate(range(srect.top, srect.bottom, bh)):
-                pygame.draw.line(surface, PALETTE["ink_void"], (srect.left, by), (srect.right, by), 1)
+            first_row = max(0, (vrect.top - srect.top) // bh)
+            for row_i in range(first_row, (vrect.bottom - srect.top) // bh + 1):
+                by = srect.top + row_i * bh
+                if vrect.top <= by <= vrect.bottom:
+                    pygame.draw.line(surface, PALETTE["ink_void"], (vrect.left, by), (vrect.right, by), 1)
                 offset = 24 if row_i % 2 else 0
-                for bx in range(srect.left + offset, srect.right, 48):
-                    pygame.draw.line(surface, PALETTE["ink_void"], (bx, by), (bx, min(srect.bottom, by + bh)), 1)
+                start_x = srect.left + offset + max(0, ((vrect.left - (srect.left + offset)) // 48)) * 48
+                for bx in range(start_x, vrect.right, 48):
+                    if vrect.left <= bx <= vrect.right:
+                        pygame.draw.line(surface, PALETTE["ink_void"], (bx, max(vrect.top, by)), (bx, min(vrect.bottom, by + bh)), 1)
             # Top parchment highlight edge (chiaroscuro rim light)
-            pygame.draw.line(surface, PALETTE["ash_light"], (srect.left, srect.top + 1), (srect.right, srect.top + 1), 2)
-            pygame.draw.rect(surface, PALETTE["ink_void"], srect, 1)
+            if vrect.top <= srect.top + 2 <= vrect.bottom:
+                pygame.draw.line(surface, PALETTE["parchment"], (vrect.left, srect.top + 1), (vrect.right, srect.top + 1), 2)
+            pygame.draw.rect(surface, PALETTE["ink_void"], vrect, 1)
+
+    def _blit_tiled_surface(self, surface: pygame.Surface, target_rect: pygame.Rect, tile: pygame.Surface) -> None:
+        tw, th = tile.get_size()
+        if tw <= 0 or th <= 0:
+            return
+        old_clip = surface.get_clip()
+        surface.set_clip(target_rect)
+        for y in range(target_rect.top, target_rect.bottom, th):
+            for x in range(target_rect.left, target_rect.right, tw):
+                surface.blit(tile, (x, y))
+        surface.set_clip(old_clip)
 
     # ------------------------------------------------------------------
     # Air Sigil Platform (Witch Hat Atelier ink-drawn mid-air footing)
@@ -530,6 +590,49 @@ class DoreRenderer:
         vy = float(getattr(player, "vy", 0.0))
         is_gliding = bool(getattr(player, "is_gliding", False))
         invuln = float(getattr(player, "invuln_timer", 0.0))
+
+        # Use Gustave Dore x Trench Crusade engraved pilgrim-mage sprite when available
+        mage_sprite = self.atlas.get_sprite("player_mage", facing)
+        if mage_sprite is not None:
+            # Sprite-based ink dash afterimages
+            for item in afterimages:
+                if len(item) >= 3:
+                    ax, ay, alpha_val = item[0], item[1], item[2]
+                    asx, asy = camera.world_to_screen(ax + rect.width * 0.5, ay + rect.height)
+                    a = int(max(30, min(155, alpha_val * 170 if alpha_val <= 1.0 else alpha_val)))
+                    ghost = self.atlas.get_tinted_silhouette("player_mage", facing, PALETTE["glyph_silver"], a)
+                    if ghost is not None:
+                        gr = ghost.get_rect(midbottom=(asx, asy + 4))
+                        surface.blit(ghost, gr)
+
+            # Ground contact shadow
+            shadow_r = pygame.Rect(srect.centerx - 22, srect.bottom - 5, 44, 10)
+            pygame.draw.ellipse(surface, PALETTE["ink_void"], shadow_r)
+
+            # Subtle velocity lean & breathing/stride bob
+            lean = max(-9.0, min(9.0, -vx * 0.022))
+            bob = int(math.sin(time_s * (11.0 if abs(vx) > 35 else 2.6)) * (3 if abs(vx) > 35 else 1.5))
+            draw_surf = pygame.transform.rotate(mage_sprite, lean) if abs(lean) > 1.2 else mage_sprite
+
+            # Soft parchment chiaroscuro halo behind protagonist for crisp figure-ground readability
+            rim_glow = self._get_radial_glow(52, PALETTE["parchment"])
+            surface.blit(rim_glow, (srect.centerx - rim_glow.get_width() // 2, srect.centery - 18 - rim_glow.get_height() // 2), special_flags=pygame.BLEND_RGB_ADD)
+
+            dest = draw_surf.get_rect(midbottom=(srect.centerx, srect.bottom + 4 + bob))
+            surface.blit(draw_surf, dest)
+
+            # Brief white flash during invulnerability frames
+            if invuln > 0.0 and int(time_s * 20) % 2 == 0:
+                flash = self.atlas.get_tinted_silhouette("player_mage", facing, PALETTE["solar_white"], 145)
+                if flash is not None:
+                    fdest = flash.get_rect(midbottom=(srect.centerx, srect.bottom + 4 + bob))
+                    surface.blit(flash, fdest)
+
+            # Active weapon slash arc & enchantment aura (skip placeholder stick dagger since sprite holds dagger)
+            ws = getattr(player, "weapon_system", None)
+            if ws is not None:
+                self._draw_mage_weapon(surface, srect, facing, ws, time_s, sprite_mode=True)
+            return
         if invuln > 0.0 and int(time_s * 20) % 2 == 0:
             # Brief chiaroscuro flicker during invulnerability frames
             outline_col = PALETTE["solar_white"]
@@ -597,6 +700,7 @@ class DoreRenderer:
         facing: int,
         ws: Any,
         time_s: float,
+        sprite_mode: bool = False,
     ) -> None:
         weapon = getattr(ws, "active_weapon", WeaponType.DAGGER)
         enchant = getattr(ws, "active_enchantment", EnchantmentType.NONE)
@@ -607,20 +711,24 @@ class DoreRenderer:
         hand_x = srect.centerx + facing * 10
         hand_y = srect.centery + 4
 
-        # Resting / held blade silhouette
+        # Resting / held blade silhouette (in sprite_mode, only draw Greatsword or enchantment glint)
         if weapon == WeaponType.GREATSWORD:
-            tip_x = hand_x + facing * 26
-            tip_y = hand_y - 20
-            pygame.draw.line(surface, PALETTE["ink_void"], (hand_x, hand_y), (tip_x, tip_y), 6)
+            tip_x = hand_x + facing * 34
+            tip_y = hand_y - 26
+            pygame.draw.line(surface, PALETTE["ink_void"], (hand_x, hand_y), (tip_x, tip_y), 7)
             pygame.draw.line(surface, PALETTE["parchment"], (hand_x, hand_y), (tip_x, tip_y), 3)
             if enchant != EnchantmentType.NONE:
-                pygame.draw.line(surface, accent, (hand_x + facing * 4, hand_y - 3), (tip_x, tip_y), 1)
-        else:
+                pygame.draw.line(surface, accent, (hand_x + facing * 4, hand_y - 3), (tip_x, tip_y), 2)
+        elif not sprite_mode:
             tip_x = hand_x + facing * 15
             tip_y = hand_y - 5
             pygame.draw.line(surface, PALETTE["parchment"], (hand_x, hand_y), (tip_x, tip_y), 2)
             if enchant != EnchantmentType.NONE:
                 pygame.draw.line(surface, accent, (hand_x, hand_y), (tip_x, tip_y), 1)
+        elif enchant != EnchantmentType.NONE:
+            # Subtle glowing enchantment sigil at the dagger tip
+            pygame.draw.circle(surface, accent, (hand_x + facing * 22, hand_y - 6), 5, 1)
+            pygame.draw.circle(surface, PALETTE["solar_white"], (hand_x + facing * 22, hand_y - 6), 2)
 
         # Active slash arc (woodcut motion crescent)
         if swing_timer > 0.0:
@@ -662,8 +770,51 @@ class DoreRenderer:
         facing = 1 if getattr(enemy, "facing", -1) >= 0 else -1
         hurt = float(getattr(enemy, "hurt_timer", 0.0)) > 0.0
         burning = float(getattr(enemy, "burn_timer", 0.0)) > 0.0
+        state = str(getattr(enemy, "state", "idle")).lower()
         rim = PALETTE["solar_white"] if hurt else PALETTE["parchment"]
         cx, cy = srect.center
+
+        # Use Trench Crusade x Gustave Dore engraved enemy & boss sprites when available
+        enemy_sprite = self.atlas.get_sprite(kind, facing)
+        if enemy_sprite is not None:
+            is_boss = bool(getattr(enemy, "is_boss", False))
+            is_flying = kind in ("ink_wraith", "gargoyle")
+            bob = int(math.sin(time_s * (4.6 if is_flying else 2.8) + cx * 0.02) * (6 if is_flying else 2))
+
+            # Ground contact shadow
+            sw = max(36, int(enemy_sprite.get_width() * 0.55))
+            pygame.draw.ellipse(surface, PALETTE["ink_void"], (cx - sw // 2, srect.bottom - 5, sw, 10))
+
+            # Subtle boss / attack telegraph aura behind sprite
+            if is_boss or state in ("windup", "attack", "lunge", "slam", "charge"):
+                aura_col = PALETTE["solar_gold"] if kind == "eclipse_warden" else PALETTE["abyss_crimson"]
+                aura = self._get_radial_glow(96 if is_boss else 56, aura_col)
+                surface.blit(aura, (cx - aura.get_width() // 2, cy - aura.get_height() // 2), special_flags=pygame.BLEND_RGB_ADD)
+
+            dest = enemy_sprite.get_rect(midbottom=(cx, srect.bottom + 4 + bob))
+            surface.blit(enemy_sprite, dest)
+
+            if hurt:
+                flash = self.atlas.get_tinted_silhouette(kind, facing, PALETTE["solar_white"], 165)
+                if flash is not None:
+                    surface.blit(flash, dest)
+
+            if burning:
+                for i in range(4):
+                    fx = dest.left + int((i + 0.5) * dest.width / 4)
+                    fy = dest.top + 12 - int(abs(math.sin(time_s * 12 + i)) * 10)
+                    pygame.draw.circle(surface, PALETTE["ember_orange"], (fx, fy), 4)
+
+            hp = float(getattr(enemy, "hp", 1.0))
+            max_hp = float(getattr(enemy, "max_hp", 1.0))
+            if not is_boss and max_hp > 0 and hp < max_hp:
+                bw = max(36, srect.width)
+                bx = cx - bw // 2
+                by = dest.top - 10
+                pygame.draw.rect(surface, PALETTE["ink_void"], (bx - 1, by - 1, bw + 2, 6))
+                fill_w = max(0, int(bw * max(0.0, min(1.0, hp / max_hp))))
+                pygame.draw.rect(surface, PALETTE["abyss_crimson"], (bx, by, fill_w, 4))
+            return
 
         if kind == "ink_wraith":
             bob = int(math.sin(time_s * 4.5 + cx * 0.02) * 5)
@@ -818,6 +969,20 @@ class DoreRenderer:
             return
 
         bob = int(math.sin(time_s * 2.2) * 2)
+        npc_base = self.atlas.get_sprite("player_mage", -1)
+        if npc_base is not None:
+            glow = self._get_radial_glow(64, PALETTE["solar_gold"])
+            surface.blit(glow, (sx - glow.get_width() // 2, sy - 50 - glow.get_height() // 2), special_flags=pygame.BLEND_RGB_ADD)
+            pygame.draw.ellipse(surface, PALETTE["ink_void"], (sx - 24, sy - 5, 48, 10))
+            tinted = npc_base.copy()
+            tinted.fill((220, 190, 130, 255), special_flags=pygame.BLEND_RGBA_MULT)
+            ndest = tinted.get_rect(midbottom=(sx, sy + 4 + bob))
+            surface.blit(tinted, ndest)
+            iy = sy - 118 + int(math.sin(time_s * 3.8) * 3)
+            pts = [(sx, iy - 7), (sx + 7, iy), (sx, iy + 7), (sx - 7, iy)]
+            pygame.draw.polygon(surface, PALETTE["ink_void"], pts)
+            pygame.draw.polygon(surface, PALETTE["solar_gold"], pts, 2)
+            return
         # Tall robed scholar silhouette (anchor at feet/center-bottom or center)
         robe = [
             (sx, sy - 42 + bob),
@@ -1056,7 +1221,16 @@ class DoreRenderer:
             pygame.draw.line(surface, PALETTE["ember_orange"], (px, py), (tx, ty), 3)
             pygame.draw.line(surface, PALETTE["solar_white"], (px, py), (tx, ty), 1)
 
-        # 4. Blazing sun disc & engraved celestial astrolabe rings
+        # 4. Blazing sun disc & engraved celestial astrolabe plate
+        sun_sprite = self.atlas.get_sprite("spell_sun", 1)
+        if sun_sprite is not None:
+            sun_scale = max(0.35, min(1.15, (0.65 + 0.45 * env) * (base_radius / 68.0)))
+            rot_sun = pygame.transform.rotozoom(sun_sprite, -time_s * 14.0, sun_scale)
+            sdest = rot_sun.get_rect(center=(sx, sy))
+            surface.blit(rot_sun, sdest, special_flags=pygame.BLEND_RGB_ADD)
+            surface.blit(rot_sun, sdest)
+            return
+
         pygame.draw.circle(surface, PALETTE["ember_orange"], (sx, sy), core_r + 8)
         pygame.draw.circle(surface, PALETTE["solar_gold"], (sx, sy), core_r)
         pygame.draw.circle(surface, PALETTE["solar_white"], (sx, sy), int(core_r * 0.72))
@@ -1142,6 +1316,19 @@ class DoreRenderer:
                 reach_x = sx + side * int((130 + (idx // 2) * 85) * scale)
                 slam_y = sy + int((95 + math.sin(time_s * 5.2 + idx * 1.4) * 48) * scale)
                 self._draw_etched_tentacle(surface, sx + side * 24, sy + 18, reach_x, slam_y, time_s, idx)
+
+        # 3. Colossal Gustave Dore engraved Leviathan plate
+        lev_sprite = self.atlas.get_sprite("spell_leviathan", 1)
+        if lev_sprite is not None:
+            lev_scale = max(0.45, min(1.15, scale * 0.92))
+            scaled_lev = pygame.transform.rotozoom(lev_sprite, math.sin(time_s * 2.0) * 2.5, lev_scale)
+            rise_offset = int((1.0 - env) * 90)
+            ldest = scaled_lev.get_rect(center=(sx, sy - 20 + rise_offset))
+            surface.blit(scaled_lev, ldest)
+            if 0.0 < slam_timer < 0.35:
+                shock_r = max(8, int(slam_timer * 900.0))
+                pygame.draw.circle(surface, PALETTE["abyss_crimson"], (sx, sy + 40), shock_r, 3)
+            return
 
         # 3. Leviathan crowned head & ribbed carapace
         head_r = max(24, int(68 * scale))
@@ -1259,7 +1446,7 @@ class DoreRenderer:
         ambient_darkness: int = 165,
     ) -> None:
         """Overlay dramatic chiaroscuro darkness punctured by dynamic light sources."""
-        dark_alpha = max(0, min(255, int(ambient_darkness)))
+        dark_alpha = max(0, min(115, int(ambient_darkness * 0.65)))
         self._darkness_surf.fill((*PALETTE["ink_void"], dark_alpha))
         self._glow_surf.fill((0, 0, 0))
 
