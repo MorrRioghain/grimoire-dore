@@ -42,10 +42,15 @@ class DoreRenderer:
         self._lh: int = max(1, self.height // self._light_scale)
         self._darkness_surf = pygame.Surface((self._lw, self._lh), pygame.SRCALPHA)
         self._glow_surf = pygame.Surface((self._lw, self._lh))
-        self._radial_cutout_cache: dict[int, pygame.Surface] = {}
+        self._scaled_dark = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
+        self._scaled_glow = pygame.Surface((self.width, self.height))
+        self._sun_ray_surf = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
+        self._afterimage_surf = pygame.Surface((64, 80), pygame.SRCALPHA)
+        self._radial_cutout_cache: dict[tuple[int, int], pygame.Surface] = {}
         self._radial_glow_cache: dict[tuple[int, tuple[int, int, int]], pygame.Surface] = {}
         self._frame_overlay: pygame.Surface = self._bake_engraving_frame()
         self._ash_seeds: list[tuple[float, float, float, float]] = self._init_ash_seeds()
+        self._last_mage_world_pos: tuple[float, float] | None = None
 
     # ------------------------------------------------------------------
     # Pre-baked procedural textures (woodcut hatching, vignette, paper)
@@ -189,16 +194,20 @@ class DoreRenderer:
         pat = self.patterns.get(pattern_name)
         if pat is None or rect.width <= 0 or rect.height <= 0:
             return
+        viewport = surface.get_rect()
+        visible = rect.clip(viewport)
+        if visible.width <= 0 or visible.height <= 0:
+            return
         pw, ph = pat.get_size()
         prev_clip = surface.get_clip()
-        clip_rect = rect.clip(prev_clip) if prev_clip else rect
+        clip_rect = visible.clip(prev_clip) if prev_clip else visible
         if clip_rect.width <= 0 or clip_rect.height <= 0:
             return
         surface.set_clip(clip_rect)
-        start_x = (rect.left // pw) * pw
-        start_y = (rect.top // ph) * ph
-        for y in range(start_y, rect.bottom, ph):
-            for x in range(start_x, rect.right, pw):
+        start_x = (clip_rect.left // pw) * pw
+        start_y = (clip_rect.top // ph) * ph
+        for y in range(start_y, clip_rect.bottom, ph):
+            for x in range(start_x, clip_rect.right, pw):
                 surface.blit(pat, (x, y))
         surface.set_clip(prev_clip)
 
@@ -379,7 +388,11 @@ class DoreRenderer:
     ) -> None:
         """Draw an engraved stone, gothic pillar, one-way platform, or altar tile."""
         srect = camera.apply_rect(rect)
-        if srect.right < -4 or srect.left > self.width + 4 or srect.bottom < -4 or srect.top > self.height + 4:
+        viewport = pygame.Rect(-4, -4, self.width + 8, self.height + 8)
+        if not srect.colliderect(viewport):
+            return
+        vrect = srect.clip(surface.get_rect())
+        if vrect.width <= 0 or vrect.height <= 0:
             return
 
         kind = (tile_kind or "stone").lower()
@@ -484,19 +497,24 @@ class DoreRenderer:
         camera: Camera,
         time_s: float,
     ) -> None:
-        # 1. Dash afterimages
+        # 1. Dash afterimages (reusing pre-allocated scratch surface)
         afterimages = getattr(player, "afterimages", None) or []
         rect = player.rect
+        self._last_mage_world_pos = (float(rect.centerx), float(rect.centery))
+        gw = rect.width + 16
+        gh = rect.height + 16
+        if gw > self._afterimage_surf.get_width() or gh > self._afterimage_surf.get_height():
+            self._afterimage_surf = pygame.Surface((gw, gh), pygame.SRCALPHA)
         for item in afterimages:
             if len(item) >= 3:
                 ax, ay, alpha_val = item[0], item[1], item[2]
             else:
                 continue
             sx, sy = camera.world_to_screen(ax, ay)
-            ghost = pygame.Surface((rect.width + 16, rect.height + 16), pygame.SRCALPHA)
+            self._afterimage_surf.fill((0, 0, 0, 0))
             a = int(max(25, min(140, alpha_val * 160 if alpha_val <= 1.0 else alpha_val)))
             pygame.draw.polygon(
-                ghost,
+                self._afterimage_surf,
                 (*PALETTE["glyph_silver"], a),
                 [
                     (rect.width // 2 + 8, 2),
@@ -504,7 +522,7 @@ class DoreRenderer:
                     (4, rect.height + 12),
                 ],
             )
-            surface.blit(ghost, (sx - 8, sy - 8))
+            surface.blit(self._afterimage_surf, (sx - 8, sy - 8), area=pygame.Rect(0, 0, gw, gh))
 
         srect = camera.apply_rect(rect)
         facing = 1 if getattr(player, "facing", 1) >= 0 else -1
@@ -877,8 +895,9 @@ class DoreRenderer:
         spell_system: Any,
         camera: Camera,
         time_s: float,
+        player: Any = None,
     ) -> None:
-        """Render standard spell projectiles plus full-scale Dore Grand Forbidden engravings."""
+        """Render standard spell projectiles, Aegis Halo rings, plus full-scale Dore Grand Forbidden engravings."""
         if spell_system is None:
             return
 
@@ -891,6 +910,11 @@ class DoreRenderer:
         active_monstrosity = getattr(spell_system, "active_monstrosity", None)
         if active_monstrosity:
             self._draw_summon_monstrosity(surface, active_monstrosity, camera, time_s)
+
+        # 3. Active Aegis Halo orbiting engraved glyph rings (driven directly by active_halo_timer)
+        halo_timer = float(getattr(spell_system, "active_halo_timer", 0.0))
+        if halo_timer > 0.0:
+            self._draw_aegis_halo(surface, spell_system, camera, time_s, player)
 
         # 3. Standard spell projectiles
         projectiles = getattr(spell_system, "projectiles", None) or []
@@ -943,6 +967,46 @@ class DoreRenderer:
                 pygame.draw.circle(surface, PALETTE["solar_gold"], (sx, sy), rad)
                 pygame.draw.circle(surface, PALETTE["vellum"], (sx, sy), max(2, rad // 2))
 
+    def _draw_aegis_halo(
+        self,
+        surface: pygame.Surface,
+        spell_system: Any,
+        camera: Camera,
+        time_s: float,
+        player: Any = None,
+    ) -> None:
+        """Render orbiting engraved glyph rings around the mage while Aegis Halo is active."""
+        if player is not None and hasattr(player, "rect"):
+            wx, wy = float(player.rect.centerx), float(player.rect.centery)
+        elif getattr(spell_system, "active_halo_pos", None) is not None:
+            pos = spell_system.active_halo_pos
+            wx, wy = float(pos[0]), float(pos[1])
+        elif self._last_mage_world_pos is not None:
+            wx, wy = self._last_mage_world_pos
+        else:
+            wx, wy = camera.x + self.width * 0.5, camera.y + self.height * 0.5
+
+        sx, sy = camera.world_to_screen(wx, wy)
+        orbit_r = 64.0
+        base_ang = float(getattr(spell_system, "_halo_angle", time_s * 4.5))
+
+        # Subtle outer engraved ward circle
+        pygame.draw.circle(surface, PALETTE["slate_etch"], (sx, sy), int(orbit_r), 1)
+        pygame.draw.circle(surface, PALETTE["glyph_silver"], (sx, sy), int(orbit_r) - 4, 1)
+
+        # 3 orbiting glyph nodes matching SpellSystem's 3-orb geometry
+        for i in range(3):
+            ang = base_ang + i * (math.tau / 3.0)
+            ox = int(sx + math.cos(ang) * orbit_r)
+            oy = int(sy + math.sin(ang) * orbit_r)
+            pygame.draw.circle(surface, PALETTE["ink_void"], (ox, oy), 12)
+            pygame.draw.circle(surface, PALETTE["glyph_silver"], (ox, oy), 12, 2)
+            pygame.draw.circle(surface, PALETTE["solar_white"], (ox, oy), 5, 1)
+            # Rotating inscribed cross-glyph
+            ca, sa = math.cos(-ang * 2.0) * 9, math.sin(-ang * 2.0) * 9
+            pygame.draw.line(surface, PALETTE["vellum"], (int(ox - ca), int(oy - sa)), (int(ox + ca), int(oy + sa)), 1)
+            pygame.draw.line(surface, PALETTE["vellum"], (int(ox + sa), int(oy - ca)), (int(ox - sa), int(oy + ca)), 1)
+
     def _draw_summon_sun(
         self,
         surface: pygame.Surface,
@@ -962,9 +1026,9 @@ class DoreRenderer:
         env = min(1.0, (1.0 - life_frac) * 7.0) * min(1.0, life_frac * 5.0)
         core_r = max(14, int(base_radius * (0.72 + 0.28 * env) + math.sin(time_s * 9.0) * 4.0))
 
-        # 1. Sweeping chiaroscuro god-rays across the engraving plate
+        # 1. Sweeping chiaroscuro god-rays across the engraving plate (reusing pre-allocated scratch surface)
         num_rays = 24
-        ray_surf = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
+        self._sun_ray_surf.fill((0, 0, 0, 0))
         for i in range(num_rays):
             ang = (i / num_rays) * math.tau + time_s * 0.28
             spread = 0.055 if i % 2 == 0 else 0.03
@@ -973,11 +1037,11 @@ class DoreRenderer:
             p2 = (int(sx + math.cos(ang - spread) * length), int(sy + math.sin(ang - spread) * length))
             p3 = (int(sx + math.cos(ang + spread) * length), int(sy + math.sin(ang + spread) * length))
             col = (*PALETTE["solar_gold"], 58) if i % 2 == 0 else (*PALETTE["solar_white"], 40)
-            pygame.draw.polygon(ray_surf, col, [p1, p2, p3])
-        surface.blit(ray_surf, (0, 0))
+            pygame.draw.polygon(self._sun_ray_surf, col, [p1, p2, p3])
+        surface.blit(self._sun_ray_surf, (0, 0))
 
-        # 2. Expanding solar heatwave pulse ring
-        pulse_r = int(core_r + ((1.0 - (pulse_timer % 1.0)) * 240))
+        # 2. Expanding solar heatwave pulse ring (pulse_timer counts up 0 -> 0.65s)
+        pulse_r = int(core_r + (pulse_timer / 0.65) * 240.0)
         pygame.draw.circle(surface, PALETTE["solar_gold"], (sx, sy), pulse_r, 2)
         pygame.draw.circle(surface, PALETTE["solar_white"], (sx, sy), max(4, pulse_r - 12), 1)
 
@@ -1113,10 +1177,10 @@ class DoreRenderer:
             pygame.draw.circle(surface, PALETTE["abyss_crimson"], (px, py), rr)
             pygame.draw.circle(surface, PALETTE["solar_white"], (px, py), max(1, rr // 2))
 
-        # Slam shockwave ring
-        if slam_timer < 0.25:
-            shock_r = int((0.25 - slam_timer) * 900)
-            pygame.draw.circle(surface, PALETTE["abyss_crimson"], (sx, sy + 40), max(8, shock_r), 2)
+        # Expanding slam shockwave ring (slam_timer counts up from 0 after each slam)
+        if 0.0 < slam_timer < 0.35:
+            shock_r = max(8, int(slam_timer * 900.0))
+            pygame.draw.circle(surface, PALETTE["abyss_crimson"], (sx, sy + 40), shock_r, 2)
 
     def _draw_etched_tentacle(
         self,
@@ -1146,20 +1210,23 @@ class DoreRenderer:
     # ------------------------------------------------------------------
     # Chiaroscuro Darkness & Dynamic Light Pools
     # ------------------------------------------------------------------
-    def _get_radial_cutout(self, radius: int) -> pygame.Surface:
+    def _get_radial_cutout(self, radius: int, intensity: float = 1.0) -> pygame.Surface:
         q = max(16, (radius // 16) * 16)
-        if q in self._radial_cutout_cache:
-            return self._radial_cutout_cache[q]
+        iq = max(0, min(16, int(round(max(0.0, min(1.0, intensity)) * 16.0))))
+        key = (q, iq)
+        if key in self._radial_cutout_cache:
+            return self._radial_cutout_cache[key]
 
         surf = pygame.Surface((q * 2, q * 2), pygame.SRCALPHA)
+        scale_i = iq / 16.0
         steps = 16
         for i in range(steps):
             frac = 1.0 - (i / steps)
             r = max(1, int(q * frac))
-            # Smooth radial falloff in alpha channel
-            alpha = int(255 * ((i + 1) / steps) ** 1.65)
+            # Smooth radial falloff in alpha channel pre-scaled by quantized intensity
+            alpha = int(255 * scale_i * (((i + 1) / steps) ** 1.65))
             pygame.draw.circle(surf, (0, 0, 0, alpha), (q, q), r)
-        self._radial_cutout_cache[q] = surf
+        self._radial_cutout_cache[key] = surf
         return surf
 
     def _get_radial_glow(self, radius: int, color: tuple[int, int, int]) -> pygame.Surface:
@@ -1210,12 +1277,9 @@ class DoreRenderer:
             if lx + rad_s < 0 or lx - rad_s > self._lw or ly + rad_s < 0 or ly - rad_s > self._lh:
                 continue
 
-            cutout = self._get_radial_cutout(rad_s)
-            cw = cutout.get_width() // 2
             intensity = max(0.0, min(1.0, float(light.intensity)))
-            if intensity < 0.99:
-                cutout = cutout.copy()
-                cutout.fill((0, 0, 0, int(255 * intensity)), special_flags=pygame.BLEND_RGBA_MULT)
+            cutout = self._get_radial_cutout(rad_s, intensity)
+            cw = cutout.get_width() // 2
 
             self._darkness_surf.blit(cutout, (lx - cw, ly - cw), special_flags=pygame.BLEND_RGBA_SUB)
 
@@ -1226,12 +1290,12 @@ class DoreRenderer:
                 self._glow_surf.blit(glow, (lx - gw, ly - gw), special_flags=pygame.BLEND_RGB_ADD)
                 has_glow = True
 
-        scaled_dark = pygame.transform.smoothscale(self._darkness_surf, (self.width, self.height))
-        surface.blit(scaled_dark, (0, 0))
+        pygame.transform.smoothscale(self._darkness_surf, (self.width, self.height), self._scaled_dark)
+        surface.blit(self._scaled_dark, (0, 0))
 
         if has_glow:
-            scaled_glow = pygame.transform.smoothscale(self._glow_surf, (self.width, self.height))
-            surface.blit(scaled_glow, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
+            pygame.transform.smoothscale(self._glow_surf, (self.width, self.height), self._scaled_glow)
+            surface.blit(self._scaled_glow, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
 
     # ------------------------------------------------------------------
     # Engraved Plate Frame & Paper Grain

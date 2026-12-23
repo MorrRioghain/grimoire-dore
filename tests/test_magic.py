@@ -102,8 +102,10 @@ def test_cast_standard_spells_luminous_gale_bramble_halo() -> None:
     assert res["spell_id"] == SpellId.LUMINOUS_QUILL
     assert len(ss.projectiles) == 1
     assert ss.projectiles[0].piercing is True
-    hitboxes = ss.update(0.05, player, [], [])
-    assert any(hb.spell_id == SpellId.LUMINOUS_QUILL for hb in hitboxes)
+    hitboxes = ss.update(0.016, player, [], [])
+    quill_hbs = [hb for hb in hitboxes if hb.spell_id == SpellId.LUMINOUS_QUILL]
+    assert len(quill_hbs) == 1
+    assert quill_hbs[0].remaining == pytest.approx(0.016)
     # Cooldown prevents immediate recast
     assert ss.can_cast(SpellId.LUMINOUS_QUILL, 100.0) is False
 
@@ -245,7 +247,10 @@ def test_quest_system_full_progression_and_rewards() -> None:
     assert EnchantmentType.GRAVITY in ws.unlocked_enchantments
     assert len(qs.get_completed_quests()) == 3
 
-    # Notifications expire over time
+    # Notifications expire over time; non-positive durations are ignored
     assert len(qs.notifications) > 0
     qs.update(10.0)
+    assert len(qs.notifications) == 0
+    qs.add_notification("ignored zero", duration=0.0)
+    qs.add_notification("ignored negative", duration=-1.5)
     assert len(qs.notifications) == 0

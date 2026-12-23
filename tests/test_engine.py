@@ -115,8 +115,13 @@ def test_dore_renderer_patterns_and_parallax():
     for zone in ("nave_of_ash", "sunken_scriptorium", "belfry_of_eclipses", "abyssal_ossuary", "unknown_zone"):
         renderer.draw_parallax_bg(surf, cam, zone, 1.25)
 
-    # Confirm non-uniform pixels rendered
-    assert surf.get_at((10, 10))[:3] != surf.get_at((460, 80))[:3] or True
+    # Confirm genuinely non-uniform parallax artwork rendered across the frame
+    sampled = {
+        surf.get_at((x, y))[:3]
+        for x in range(20, 620, 40)
+        for y in range(20, 340, 40)
+    }
+    assert len(sampled) > 3
 
 
 def test_dore_renderer_tiles_sigil_mage_enemies_npc_tome():
@@ -206,8 +211,9 @@ def test_dore_renderer_grand_spells_chiaroscuro_and_frame():
             SpellProjectile(100, 180, 300, 0, 10, 20, SpellId.LUMINOUS_QUILL, 0.5, 1.0),
             SpellProjectile(220, 200, 0, -80, 22, 15, SpellId.GALE_SIGIL, 0.5, 1.0),
             SpellProjectile(320, 260, 0, 0, 24, 30, SpellId.IRON_BRAMBLE, 0.5, 1.0),
-            SpellProjectile(420, 180, 0, 0, 14, 15, SpellId.AEGIS_HALO, 0.5, 1.0),
         ],
+        active_halo_timer=3.0,
+        _halo_angle=0.5,
         active_sun={
             "x": 200.0,
             "y": 110.0,
@@ -222,7 +228,10 @@ def test_dore_renderer_grand_spells_chiaroscuro_and_frame():
             "timer": 4.2,
             "max_timer": 6.5,
             "slam_timer": 0.15,
-            "tentacles": [{"x": 360.0, "y": 290.0}, {"x": 560.0, "y": 290.0}],
+            "tentacles": [
+                {"offset_x": -140.0, "length": 180.0, "phase": 0.0, "angle": -0.2, "slamming": True},
+                {"offset_x": 140.0, "length": 180.0, "phase": 1.0, "angle": 0.2, "slamming": False},
+            ],
         },
     )
     renderer.draw_spell_effects(surf, spell_sys, cam, 2.0)
@@ -274,3 +283,42 @@ def test_dore_renderer_monstrosity_spell_system_tentacle_shape():
         for y in range(240, 330, 10)
     ]
     assert any(px != bg for px in extended_pixels)
+
+
+def test_dore_renderer_active_halo_timer_direct():
+    """Verify Aegis Halo orbiting glyph rings render directly from active_halo_timer without fake projectiles."""
+    renderer = DoreRenderer(640, 360)
+    cam = Camera(640, 360)
+    surf = pygame.Surface((640, 360))
+    bg = PALETTE["ink_void"]
+    surf.fill(bg)
+
+    player = SimpleNamespace(
+        rect=pygame.Rect(306, 157, 28, 46),
+        vx=0.0,
+        vy=0.0,
+        facing=1,
+        is_gliding=False,
+        invuln_timer=0.0,
+        afterimages=[],
+        weapon_system=None,
+    )
+    renderer.draw_mage(surf, player, cam, 0.0)
+    surf.fill(bg)  # Clear mage so only Aegis Halo pixels remain
+
+    spell_sys = SimpleNamespace(
+        projectiles=[],
+        active_sun=None,
+        active_monstrosity=None,
+        active_halo_timer=4.0,
+        _halo_angle=0.0,
+    )
+    renderer.draw_spell_effects(surf, spell_sys, cam, 1.0)
+
+    # Orb 0 at angle 0.0 is at (cx + 64, cy) = (384, 180)
+    ring_pixels = [
+        surf.get_at((x, y))[:3]
+        for x in range(372, 396, 2)
+        for y in range(168, 192, 2)
+    ]
+    assert any(px != bg for px in ring_pixels)

@@ -134,3 +134,79 @@ def test_game_headless_integration_and_grand_spells() -> None:
     game.render()
 
     pygame.quit()
+
+
+def test_portal_spawns_do_not_overlap_return_portals() -> None:
+    """Every room spawn point and portal destination spawns clear of return portals."""
+    world = World()
+    for room in world.rooms.values():
+        sx, sy = room.spawn_point
+        spawn_rect = pygame.Rect(int(sx), int(sy), 28, 46)
+        for portal in room.portals:
+            assert not spawn_rect.colliderect(portal.rect), (
+                f"Room {room.id} spawn_point overlaps portal {portal.label}"
+            )
+            dest_room = world.get_room(portal.target_room)
+            dest_rect = pygame.Rect(int(portal.spawn_x), int(portal.spawn_y), 28, 46)
+            for dest_portal in dest_room.portals:
+                assert not dest_rect.colliderect(dest_portal.rect), (
+                    f"Portal {room.id} -> {dest_room.id} spawn overlaps return portal {dest_portal.label}"
+                )
+
+
+def test_burn_dot_boss_kill_advances_quest() -> None:
+    """Boss dying from Ember burn DoT in Game.step() triggers enemy_killed quest progression."""
+    game = Game(headless=True)
+    game.quests.start_quest("quest_sol_invictus")
+    game._change_room_with_transition("belfry_of_eclipses", 400.0, 440.0)
+    boss = game.world.current_room.active_boss()
+    assert boss is not None and boss.kind == "eclipse_warden"
+    boss.hp = 2.0
+    boss.burn_timer = 2.0
+    boss.burn_tick_timer = 0.44
+
+    game.step(1.0 / 30.0)
+    assert boss.dead
+    assert boss.vx == 0.0 and boss.vy == 0.0
+    q = game.quests.quests["quest_sol_invictus"]
+    kill_obj = [o for o in q.objectives if o.id == "eclipse_warden"][0]
+    assert kill_obj.completed
+    pygame.quit()
+
+
+def test_room_transition_clears_spells_and_particles() -> None:
+    """Changing rooms clears active projectiles, grand summons, and particles."""
+    game = Game(headless=True)
+    game.unlock_all_showcase()
+    game.spells.select_spell(game.spells.unlocked_spells.index(SpellId.SUMMON_SUN))
+    game.player.mana = game.player.max_mana
+    game.step(1.0 / 60.0, cast_requested=True)
+    game.particles.emit(200.0, 200.0, 10, kind="ember")
+    assert game.spells.active_sun is not None
+    assert any(p.kind == "ember" for p in game.particles.particles)
+
+    game._change_room_with_transition("sunken_scriptorium", 150.0, 790.0)
+    assert game.spells.active_sun is None
+    assert game.spells.active_monstrosity is None
+    assert len(game.spells.projectiles) == 0
+    assert not any(p.kind == "ember" for p in game.particles.particles)
+    pygame.quit()
+
+
+def test_melee_aether_on_attack_hit_and_wave_in_game_step() -> None:
+    """Game.step() invokes Player.on_attack_hit, consumes weapon particles, and advances Aether wave."""
+    game = Game(headless=True)
+    game.player.weapon_system.unlock_enchantment(EnchantmentType.AETHER)
+    game.player.weapon_system.active_enchantment = EnchantmentType.AETHER
+    game.player.mana = 40.0
+    game.player.facing = 1
+
+    # Place an enemy directly in front of player
+    enemy = game.world.current_room.enemies[0]
+    enemy.rect.topleft = (game.player.rect.right + 16, game.player.rect.top)
+    enemy._x, enemy._y = float(enemy.rect.x), float(enemy.rect.y)
+
+    game.step(1.0 / 60.0, just_pressed={"attack": True})
+    assert game.player.mana > 40.0, "Aether melee hit should restore mana via Player.on_attack_hit"
+    assert len(game.particles.particles) > 0, "Weapon attack particles should be consumed into ParticleSystem"
+    pygame.quit()

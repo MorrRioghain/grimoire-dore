@@ -8,6 +8,7 @@ import pygame
 
 from src.config import PALETTE, SCREEN_HEIGHT, SCREEN_WIDTH, TITLE
 from src.contracts import EnchantmentType, NPCData, SpellId, WeaponType
+from src.magic.spells import SPELL_CATALOG
 
 
 _ENCHANT_COLORS: dict[EnchantmentType, tuple[int, int, int]] = {
@@ -86,6 +87,7 @@ class DoreUI:
         border: tuple[int, int, int] = PALETTE["parchment"],
         alpha: int = 225,
     ) -> None:
+        alpha = max(0, min(255, int(alpha)))
         panel = pygame.Surface((rect.width, rect.height), pygame.SRCALPHA)
         panel.fill((*fill, alpha))
         surface.blit(panel, rect.topleft)
@@ -203,7 +205,7 @@ class DoreUI:
         # Floating notifications (banners)
         ny = 104
         for text, remaining in quest_system.notifications[-3:]:
-            alpha = int(min(1.0, remaining / 0.6) * 230)
+            alpha = max(0, min(255, int(min(1.0, max(0.0, remaining) / 0.6) * 230)))
             nt = self.font_small.render(text, True, PALETTE["solar_white"])
             nw = min(460, nt.get_width() + 28)
             nrect = pygame.Rect(self.width - nw - 22, ny, nw, 28)
@@ -328,7 +330,6 @@ class DoreUI:
         lh = self.font_heading.render("GRIMOIRE — SPELLS & GLYPHS", True, PALETTE["solar_gold"])
         surface.blit(lh, (book.x + 28, book.y + 22))
         sy = book.y + 60
-        from src.magic.spells import SPELL_CATALOG
 
         for sid in _SPELL_ORDER:
             sdef = SPELL_CATALOG.get(sid)

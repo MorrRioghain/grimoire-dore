@@ -26,7 +26,7 @@ from src.config import (
     WALL_JUMP_VY,
     WALL_SLIDE_SPEED,
 )
-from src.contracts import AirSigilPlatform, EnchantmentType, Hitbox, LightSource
+from src.contracts import AirSigilPlatform, EnchantmentType, Hitbox, LightSource, WeaponType
 from src.gameplay.weapons import ENCHANTMENT_COLORS, WeaponSystem
 
 
@@ -395,10 +395,10 @@ class Player:
                     self._y = float(self.rect.y)
                     self.vy = 0.0
 
-        # One-way ledges and active ink-sigil platforms
+        # One-way ledges and active ink-sigil platforms (iterate sequentially without list allocation)
         if self.vy >= 0.0 and not self.is_dashing:
-            platforms = list(oneway_rects) + [s.rect for s in self.air_sigils]
-            for plat in platforms:
+            landed_oneway = False
+            for plat in oneway_rects:
                 if (
                     self.rect.right > plat.left
                     and self.rect.left < plat.right
@@ -409,7 +409,49 @@ class Player:
                     self._y = float(self.rect.y)
                     self.vy = 0.0
                     self.on_ground = True
+                    landed_oneway = True
                     break
+            if not landed_oneway:
+                for sigil in self.air_sigils:
+                    plat = sigil.rect
+                    if (
+                        self.rect.right > plat.left
+                        and self.rect.left < plat.right
+                        and prev_bottom <= plat.top + 4
+                        and self.rect.bottom >= plat.top
+                    ):
+                        self.rect.bottom = plat.top
+                        self._y = float(self.rect.y)
+                        self.vy = 0.0
+                        self.on_ground = True
+                        break
+
+        # 1px downward ground probe when vy >= 0 so on_ground never flickers between frames
+        if not self.on_ground and self.vy >= 0.0 and not self.is_dashing:
+            down_probe = self.rect.move(0, 1)
+            for solid in solid_rects:
+                if down_probe.colliderect(solid):
+                    self.on_ground = True
+                    break
+            if not self.on_ground:
+                for plat in oneway_rects:
+                    if (
+                        self.rect.right > plat.left
+                        and self.rect.left < plat.right
+                        and self.rect.bottom == plat.top
+                    ):
+                        self.on_ground = True
+                        break
+            if not self.on_ground:
+                for sigil in self.air_sigils:
+                    plat = sigil.rect
+                    if (
+                        self.rect.right > plat.left
+                        and self.rect.left < plat.right
+                        and self.rect.bottom == plat.top
+                    ):
+                        self.on_ground = True
+                        break
 
         # Wall contact probe when airborne and flush against a solid wall
         if not self.on_ground and self.on_wall == 0:
@@ -434,11 +476,21 @@ class Player:
     def on_attack_hit(self, hitbox: Hitbox) -> None:
         """Apply on-hit player rewards (AETHER mana gain, aerial pogo bounce)."""
         if hitbox.enchantment == EnchantmentType.AETHER:
-            gain = float(self.last_attack_effects.get("mana_gain", 8.0))
+            default_gain = (
+                8.0
+                if self.weapon_system.active_weapon == WeaponType.DAGGER
+                else 13.0
+            )
+            gain = float(self.last_attack_effects.get("mana_gain", default_gain))
             self.restore_mana(gain)
-        if self.weapon_system.last_attack_is_pogo and not self.on_ground:
+        if (
+            self.weapon_system.last_attack_is_pogo
+            and not self.on_ground
+            and not self.weapon_system.pogo_bounced
+        ):
             bounce_vy = float(self.last_attack_effects.get("pogo_bounce_vy", -470.0))
             self.vy = min(self.vy, bounce_vy)
+            self.weapon_system.pogo_bounced = True
 
     def take_damage(
         self, amount: float, knockback_x: float = 0.0, knockback_y: float = -180.0

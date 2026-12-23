@@ -87,6 +87,8 @@ class Enemy:
         self.name: str = stats["name"]
         w, h = stats["size"]
         self.rect: pygame.Rect = pygame.Rect(int(x), int(y), w, h)
+        self._x: float = float(self.rect.x)
+        self._y: float = float(self.rect.y)
         self.vx: float = 0.0
         self.vy: float = 0.0
         self.hp: float = float(stats["hp"])
@@ -152,19 +154,27 @@ class Enemy:
             self.vy = 0.0
         return True
 
-    def apply_gravity_pull(self, cx: float, cy: float, dt: float) -> None:
+    def apply_gravity_pull(
+        self,
+        cx: float,
+        cy: float,
+        dt: float,
+        radius: float = 360.0,
+        strength: Optional[float] = None,
+    ) -> None:
         """Pull enemy smoothly toward a gravity well center."""
         if self.dead:
             return
         dx = cx - self.rect.centerx
         dy = cy - self.rect.centery
         dist = math.hypot(dx, dy)
-        if dist < 4.0 or dist > 360.0:
+        if dist < 4.0 or dist > radius:
             return
-        strength = 360.0 if not self.is_boss else 140.0
+        base_strength = float(strength) if strength is not None else 360.0
+        eff_strength = base_strength * (0.39 if self.is_boss else 1.0)
         nx, ny = dx / dist, dy / dist
-        self.vx += nx * strength * dt
-        self.vy += ny * strength * dt
+        self.vx += nx * eff_strength * dt
+        self.vy += ny * eff_strength * dt
 
     def update(
         self,
@@ -193,6 +203,8 @@ class Enemy:
                     self.hp = 0.0
                     self.dead = True
                     self.state = "dead"
+                    self.vx = 0.0
+                    self.vy = 0.0
                     return []
 
         hitboxes: list[Hitbox] = []
@@ -611,19 +623,28 @@ class Enemy:
         if not self.flying:
             self.vy = min(MAX_FALL_SPEED, self.vy + GRAVITY * dt)
 
+        # Sync float accumulators if rect was externally repositioned
+        if round(self._x) != self.rect.x:
+            self._x = float(self.rect.x)
+        if round(self._y) != self.rect.y:
+            self._y = float(self.rect.y)
+
         # Horizontal movement
-        self.rect.x += int(round(self.vx * dt))
+        self._x += self.vx * dt
+        self.rect.x = int(round(self._x))
         for solid in solid_rects:
             if self.rect.colliderect(solid):
                 if self.vx > 0:
                     self.rect.right = solid.left
                 elif self.vx < 0:
                     self.rect.left = solid.right
+                self._x = float(self.rect.x)
                 self.vx = 0.0
 
         # Vertical movement
         self.on_ground = False
-        self.rect.y += int(round(self.vy * dt))
+        self._y += self.vy * dt
+        self.rect.y = int(round(self._y))
         for solid in solid_rects:
             if self.rect.colliderect(solid):
                 if self.vy > 0:
@@ -631,4 +652,5 @@ class Enemy:
                     self.on_ground = True
                 elif self.vy < 0:
                     self.rect.top = solid.bottom
+                self._y = float(self.rect.y)
                 self.vy = 0.0

@@ -235,3 +235,113 @@ def test_player_damage_heal_mana_and_lights():
     lights = player.get_lights()
     assert len(lights) >= 1
     assert lights[0].radius > 0
+
+
+def test_steady_on_ground_across_consecutive_frames():
+    floor = [pygame.Rect(0, 300, 1000, 48)]
+    player = Player(100, 254)
+    # Settle and verify on_ground never flickers across 30 frames (idle and running)
+    _step(player, 2, 1 / 60, floor, [])
+    for i in range(30):
+        keys = {"right": True} if i >= 15 else {}
+        player.handle_input(keys, {})
+        player.update(1 / 60, floor, [])
+        assert player.on_ground is True
+
+
+def test_coyote_time_allows_late_ledge_jump():
+    # Short ledge ending at x = 200
+    ledge = [pygame.Rect(0, 300, 200, 48)]
+    player = Player(170, 254)
+    _step(player, 2, 1 / 60, ledge, [])
+    assert player.on_ground is True
+
+    # Run right until just off the ledge (3 frames after leaving ground < COYOTE_TIME)
+    while player.on_ground:
+        _step(player, 1, 1 / 60, ledge, [], keys={"right": True})
+    assert player.on_ground is False
+    _step(player, 2, 1 / 60, ledge, [], keys={"right": True})
+
+    # Jump within coyote window should still launch upward
+    _step(player, 1, 1 / 60, ledge, [], keys={"jump": True}, just_pressed={"jump": True})
+    assert player.vy < -400.0
+
+
+def test_jump_buffer_executes_upon_landing():
+    floor = [pygame.Rect(0, 300, 1000, 48)]
+    # Start 10px above the floor and falling (within JUMP_BUFFER_TIME even while gliding)
+    player = Player(100, 244)
+    player.vy = 200.0
+
+    # Press jump just before touching the floor
+    _step(player, 1, 1 / 60, floor, [], keys={"jump": True}, just_pressed={"jump": True})
+    assert player.on_ground is False
+
+    # Step a few frames so player lands and buffered jump fires immediately
+    jumped = False
+    for _ in range(10):
+        player.handle_input({"jump": True}, {})
+        player.update(1 / 60, floor, [])
+        if player.vy < -400.0:
+            jumped = True
+            break
+    assert jumped is True
+
+
+def test_greatsword_two_hit_combo():
+    player = Player(100, 200)
+    player.on_ground = True
+    ws = player.weapon_system
+    ws.swap_weapon()
+    assert ws.active_weapon == WeaponType.GREATSWORD
+
+    hbs0, _ = ws.start_attack(player, 1.0, 0.0)
+    assert len(hbs0) == 1
+    assert hbs0[0].is_crit is False
+    assert ws.combo_step == 1
+
+    ws.attack_timer = 0.0
+    hbs1, _ = ws.start_attack(player, 1.0, 0.0)
+    assert len(hbs1) == 1
+    assert hbs1[0].damage > hbs0[0].damage
+    assert hbs1[0].is_crit is True
+    assert ws.combo_step == 0
+
+
+def test_on_attack_hit_pogo_bounce_once_and_aether_mana_per_weapon():
+    player = Player(100, 100)
+    player.on_ground = False
+    ws = player.weapon_system
+    ws.unlock_enchantment(EnchantmentType.AETHER)
+
+    # Aerial dagger pogo bounce should trigger at most once per swing
+    pogo_hbs, pogo_fx = ws.start_attack(player, 0.0, 1.0)
+    assert ws.last_attack_is_pogo is True
+    player.last_attack_effects = pogo_fx
+    player.vy = 250.0
+    player.on_attack_hit(pogo_hbs[0])
+    assert player.vy <= -450.0
+
+    # Simulate second hit from the same swing; should NOT re-bounce
+    player.vy = 100.0
+    player.on_attack_hit(pogo_hbs[0])
+    assert player.vy == 100.0
+
+    # Aether mana restore accurate per weapon (8.0 dagger, 13.0 greatsword)
+    ws.active_enchantment = EnchantmentType.AETHER
+    ws.attack_timer = 0.0
+    player.on_ground = True
+    dag_hbs, dag_fx = ws.start_attack(player, 1.0, 0.0)
+    player.last_attack_effects = dag_fx
+    player.mana = 50.0
+    player.on_attack_hit(dag_hbs[0])
+    assert player.mana == pytest.approx(58.0)
+
+    ws.swap_weapon()
+    ws.attack_timer = 0.0
+    gs_hbs, gs_fx = ws.start_attack(player, 1.0, 0.0)
+    player.last_attack_effects = gs_fx
+    player.mana = 50.0
+    player.on_attack_hit(gs_hbs[0])
+    assert player.mana == pytest.approx(63.0)
+

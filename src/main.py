@@ -23,8 +23,9 @@ from src.world.level import World
 class Game:
     """Orchestrates engine, gameplay, magic, world, and engraved UI."""
 
-    def __init__(self, headless: bool = False) -> None:
+    def __init__(self, headless: bool = False, debug: bool = False) -> None:
         self.headless = headless
+        self.debug = debug
         if headless:
             os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
         if not pygame.get_init():
@@ -58,6 +59,8 @@ class Game:
         self.running: bool = True
         self.time_s: float = 0.0
         self.active_hitboxes: list[Hitbox] = []
+        self._hitbox_velocities: dict[int, tuple[float, float]] = {}
+        self._buffered_cast: bool = False
 
         # Dialogue state
         self.dialogue_npc: Optional[NPCData] = None
@@ -120,6 +123,11 @@ class Game:
         self.player.vy = 0.0
         self.player.air_sigils.clear()
         self.active_hitboxes.clear()
+        self._hitbox_velocities.clear()
+        self.spells.projectiles.clear()
+        self.spells.active_sun = None
+        self.spells.active_monstrosity = None
+        self.particles.particles.clear()
         self.camera.follow(
             self.player.rect.centerx,
             self.player.rect.centery,
@@ -163,7 +171,7 @@ class Game:
                 if self.mode == "paused":
                     if k == pygame.K_ESCAPE:
                         self.mode = "playing"
-                    elif k == pygame.K_F9:
+                    elif k == pygame.K_F9 and self.debug:
                         self.unlock_all_showcase()
                     continue
 
@@ -172,7 +180,7 @@ class Game:
                     self.mode = "paused"
                 elif k == pygame.K_TAB:
                     self.mode = "grimoire"
-                elif k == pygame.K_F9:
+                elif k == pygame.K_F9 and self.debug:
                     self.unlock_all_showcase()
                 elif k in (pygame.K_SPACE, pygame.K_w, pygame.K_UP):
                     just_pressed["jump"] = True
@@ -229,6 +237,11 @@ class Game:
         if self.mode != "playing":
             return
 
+        if keys_dict is not None or just_pressed is not None:
+            self.player.handle_input(keys_dict or {}, just_pressed or {})
+        if cast_requested:
+            self._buffered_cast = True
+
         eff_dt = self.camera.update(dt)
         self.quests.update(dt)
         self.world.update(dt)
@@ -238,26 +251,38 @@ class Game:
 
         room = self.world.current_room
 
-        if keys_dict is not None or just_pressed is not None:
-            self.player.handle_input(keys_dict or {}, just_pressed or {})
-
         # 1. Player update
         player_hbs = self.player.update(eff_dt, room.solid_rects, room.oneway_rects)
         self.active_hitboxes.extend(player_hbs)
 
-        # Handle Gravity pull side effect from melee attack
+        # Handle side effects from melee attack (particles, gravity pull, Aether wave velocity)
         effects = getattr(self.player, "last_attack_effects", None) or {}
-        pull_center = effects.get("pull_center")
+        weapon_particles = effects.pop("particles", None)
+        if weapon_particles:
+            self.particles.particles.extend(weapon_particles)
+            if len(self.particles.particles) > ParticleSystem.MAX_PARTICLES:
+                overflow = len(self.particles.particles) - ParticleSystem.MAX_PARTICLES
+                del self.particles.particles[:overflow]
+
+        wave_vel = effects.pop("wave_velocity", None)
+        if wave_vel is not None and len(player_hbs) >= 2:
+            self._hitbox_velocities[id(player_hbs[-1])] = (float(wave_vel[0]), float(wave_vel[1]))
+
+        pull_center = effects.pop("pull_center", None)
         if pull_center is not None:
             cx, cy = pull_center
+            pull_radius = float(effects.pop("pull_radius", 360.0))
+            pull_strength = effects.pop("pull_strength", None)
             for enemy in room.enemies:
                 if not enemy.dead:
-                    enemy.apply_gravity_pull(cx, cy, eff_dt * 8.0)
+                    enemy.apply_gravity_pull(
+                        cx, cy, eff_dt * 8.0, radius=pull_radius, strength=pull_strength
+                    )
             self.particles.emit_glyph_ring(cx, cy, 48.0, PALETTE["gravity_indigo"])
-            effects.pop("pull_center", None)
 
         # 2. Spell casting & updates
-        if cast_requested:
+        if self._buffered_cast:
+            self._buffered_cast = False
             aim_x = float(self.player.facing)
             aim_y = -0.25 if (keys_dict and keys_dict.get("up")) else 0.0
             res = self.spells.cast(self.player, aim_x, aim_y)
@@ -278,15 +303,23 @@ class Game:
         spell_hbs = self.spells.update(eff_dt, self.player, room.solid_rects, room.enemies)
         self.active_hitboxes.extend(spell_hbs)
 
-        # 3. Enemies update
+        # 3. Enemies update (including Burn DoT death detection)
         for enemy in room.enemies:
-            if not enemy.dead:
+            was_alive = not enemy.dead
+            if was_alive:
                 enemy_hbs = enemy.update(eff_dt, self.player, room.solid_rects)
                 self.active_hitboxes.extend(enemy_hbs)
+                if enemy.dead:
+                    self._on_enemy_killed(enemy)
 
         # 4. Hitbox collision resolution
         remaining_hbs: list[Hitbox] = []
         for hb in self.active_hitboxes:
+            vel = self._hitbox_velocities.get(id(hb))
+            if vel is not None:
+                hb.rect.x += int(round(vel[0] * eff_dt))
+                hb.rect.y += int(round(vel[1] * eff_dt))
+
             if hb.source == "player":
                 for enemy in room.enemies:
                     if enemy.dead or enemy.id in hb.hit_ids:
@@ -301,8 +334,8 @@ class Game:
                             self.camera.add_shake(5.5 if hb.damage >= 24 else 2.5)
                             if hb.damage >= 28:
                                 self.camera.trigger_hitstop(0.035)
-                            if hb.enchantment == EnchantmentType.AETHER:
-                                self.player.restore_mana(8.0)
+                            if hb.spell_id is None:
+                                self.player.on_attack_hit(hb)
                             p_kind = "ember" if hb.enchantment == EnchantmentType.EMBER else "spark"
                             self.particles.emit(
                                 enemy.rect.centerx,
@@ -311,18 +344,7 @@ class Game:
                                 kind=p_kind,
                             )
                             if was_alive and enemy.dead:
-                                self.particles.emit_glyph_ring(
-                                    enemy.rect.centerx,
-                                    enemy.rect.centery,
-                                    46.0,
-                                    PALETTE["abyss_crimson"] if enemy.is_boss else PALETTE["ash_light"],
-                                )
-                                self.quests.record_event(
-                                    "enemy_killed",
-                                    enemy.kind,
-                                    spell_system=self.spells,
-                                    weapon_system=self.player.weapon_system,
-                                )
+                                self._on_enemy_killed(enemy)
             elif hb.source == "enemy":
                 if 0 not in hb.hit_ids and hb.rect.colliderect(self.player.rect):
                     hb.hit_ids.add(0)
@@ -338,12 +360,19 @@ class Game:
             hb.remaining -= eff_dt
             if hb.remaining > 0.0:
                 remaining_hbs.append(hb)
+            else:
+                self._hitbox_velocities.pop(id(hb), None)
         self.active_hitboxes = remaining_hbs
 
         # Respawn player in Nave of Ash if HP reaches 0
         if self.player.hp <= 0.0:
             self.player.hp = self.player.max_hp
             self.player.mana = self.player.max_mana
+            self.player.is_dashing = False
+            self.player.dash_timer = 0.0
+            self.player.is_gliding = False
+            self.player.afterimages.clear()
+            self.player.invuln_timer = 0.0
             sx, sy = self.world.get_room("nave_of_ash").spawn_point
             self._change_room_with_transition("nave_of_ash", sx, sy)
             self.quests.add_notification("Re-etched at the Nave of Ash", duration=3.0)
@@ -385,6 +414,20 @@ class Game:
             self.player.rect.centery,
             eff_dt,
             room.bounds,
+        )
+
+    def _on_enemy_killed(self, enemy) -> None:
+        self.particles.emit_glyph_ring(
+            enemy.rect.centerx,
+            enemy.rect.centery,
+            46.0,
+            PALETTE["abyss_crimson"] if enemy.is_boss else PALETTE["ash_light"],
+        )
+        self.quests.record_event(
+            "enemy_killed",
+            enemy.kind,
+            spell_system=self.spells,
+            weapon_system=self.player.weapon_system,
         )
 
     def render(self) -> None:
@@ -474,8 +517,12 @@ class Game:
                 self.step(dt, keys_dict=keys, just_pressed=just)
                 self.render()
             if screenshot_path:
-                os.makedirs(os.path.dirname(os.path.abspath(screenshot_path)), exist_ok=True)
-                pygame.image.save(self.screen, screenshot_path)
+                try:
+                    os.makedirs(os.path.dirname(os.path.abspath(screenshot_path)), exist_ok=True)
+                    pygame.image.save(self.screen, screenshot_path)
+                except (OSError, pygame.error) as exc:
+                    pygame.quit()
+                    raise RuntimeError(f"Failed to save screenshot to {screenshot_path}: {exc}") from exc
             pygame.quit()
             return
 
@@ -494,17 +541,31 @@ def main(argv: Optional[list[str]] = None) -> int:
         "--headless-frames",
         type=int,
         default=0,
-        help="Run N frames headlessly with SDL_VIDEODRIVER=dummy and exit.",
+        help="Run N frames headlessly with SDL_VIDEODRIVER=dummy and exit (0..10000).",
     )
     parser.add_argument(
         "--screenshot",
         type=str,
         default=None,
-        help="Optional PNG output path when running with --headless-frames.",
+        help="Optional .png output path when running with --headless-frames.",
+    )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Enable developer showcase hotkey (F9).",
     )
     args = parser.parse_args(argv)
-    game = Game(headless=args.headless_frames > 0)
-    game.run(headless_frames=args.headless_frames, screenshot_path=args.screenshot)
+    if not (0 <= args.headless_frames <= 10000):
+        parser.error("--headless-frames must be between 0 and 10000")
+    if args.screenshot is not None and not args.screenshot.lower().endswith(".png"):
+        parser.error("--screenshot path must end with .png")
+
+    game = Game(headless=args.headless_frames > 0, debug=args.debug)
+    try:
+        game.run(headless_frames=args.headless_frames, screenshot_path=args.screenshot)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     return 0
 
 

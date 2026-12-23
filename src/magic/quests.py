@@ -206,6 +206,8 @@ class QuestSystem:
         return [q for q in self.quests.values() if q.completed]
 
     def add_notification(self, text: str, duration: float = 3.5) -> None:
+        if duration <= 0.0:
+            return
         self.notifications.append((text, duration))
 
     def update(self, dt: float) -> None:

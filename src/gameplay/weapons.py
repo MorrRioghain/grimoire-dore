@@ -33,6 +33,7 @@ class WeaponSystem:
         self.swing_dir: int = 1
         self.swing_arc_duration: float = 0.14
         self.last_attack_is_pogo: bool = False
+        self.pogo_bounced: bool = False
         self._combo_reset_timer: float = 0.0
 
     def swap_weapon(self) -> WeaponType:
@@ -97,6 +98,7 @@ class WeaponSystem:
         on_ground: bool = getattr(player, "on_ground", True)
         ench = self.active_enchantment
         self.last_attack_is_pogo = False
+        self.pogo_bounced = False
 
         hitboxes: list[Hitbox] = []
         side_effects: dict = {

@@ -480,7 +480,7 @@ class SpellSystem:
                     knockback_y=kb_y,
                     source=proj.source,
                     spell_id=proj.spell_id,
-                    remaining=max(dt, 0.04),
+                    remaining=dt,
                     hit_ids=proj.hit_ids,
                     piercing=proj.piercing,
                 )

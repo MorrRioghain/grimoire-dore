@@ -153,7 +153,7 @@ def _build_nave_of_ash() -> Room:
             RoomPortal(
                 rect=pygame.Rect(w - 112, h - 220, 64, 124),
                 target_room="sunken_scriptorium",
-                spawn_x=120.0,
+                spawn_x=150.0,
                 spawn_y=790.0,
                 label="Sunken Scriptorium ->",
             ),
@@ -188,7 +188,7 @@ def _build_sunken_scriptorium() -> Room:
         title="Sunken Scriptorium",
         subtitle="Flooded Stacks of the Ink Sea",
         bounds=pygame.Rect(0, 0, w, h),
-        spawn_point=(120.0, 790.0),
+        spawn_point=(150.0, 790.0),
         ambient_darkness=168,
     )
 
