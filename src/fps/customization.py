@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
+from functools import lru_cache
 import json
 import math
 from pathlib import Path
@@ -98,8 +99,50 @@ START_SPELLS: list[tuple[str, str]] = [
 ]
 
 
+DYES = (("Original",None),("Jade",(98,242,183)),("Glacier",(119,202,255)),
+        ("Bloodrose",(255,97,118)),("Amethyst",(203,142,255)),("Amber",(255,189,75)))
+LAYER = {
+    "robe": ("", "pilgrim_cassock","inquisitor_trench","ossuary_shroud","anchorite_mantle"),
+    "hat": ("","thorncrown","iron_capirote","solar_monstrance","witch_mitre"),
+    "armor": ("","barbed_pauldrons","ribbed_cuirass","reliquary_harness"),
+    "back": ("","seraph_wings","tattered_cloak"),
+}
+
+@lru_cache(32)
+def layer_image(key):
+    return pygame.image.load(str(Path(__file__).resolve().parents[2]/"assets"/"doll"/(key+".png")))
+
 @dataclass
 class CharacterCustomization:
+    robe: int = 0
+    hat: int = 0
+    armor: int = 0
+    back: int = 0
+    dye: int = 0
+
+    def preview(self,atlas):
+        tint = DYES[self.dye][1]
+        if not any(getattr(self,k) for k in LAYER):
+            art = atlas.get_sprite(self.skin.sprite_key,1)
+            if art is None or not tint:
+                return art
+            art = art.copy()
+            art.fill(tint,special_flags=pygame.BLEND_RGB_MULT)
+            return art
+        art = pygame.Surface((320,440),pygame.SRCALPHA)
+        for key in ("back","base","robe","armor","hat","weapon"):
+            if key in LAYER:
+                part = LAYER[key][getattr(self,key)]
+                if not part:
+                    continue
+            else:
+                part = "body" if key=="base" else self.weapon_type.value
+            layer = layer_image(key+"_"+part).copy()
+            if key in ("robe","back","hat","armor"):
+                layer.fill(self.ink_color,special_flags=pygame.BLEND_RGB_MULT)
+            art.blit(layer,(0,0))
+        return art
+
     skin_index: int = 0
     weapon_index: int = 0
     enchant_index: int = 0
@@ -107,7 +150,8 @@ class CharacterCustomization:
 
     @property
     def skin(self) -> CharacterSkin:
-        return SKIN_CATALOG[self.skin_index % len(SKIN_CATALOG)]
+        skin = SKIN_CATALOG[self.skin_index % len(SKIN_CATALOG)]
+        return replace(skin,accent_color=DYES[self.dye][1]) if self.dye else skin
 
     @property
     def name(self) -> str:
@@ -151,6 +195,7 @@ class CharacterCustomization:
 
     def cycle(self, field_name: str, delta: int = 1) -> None:
         limits = {
+            **{k:len(v) for k,v in LAYER.items()}, "dye":len(DYES),
             "skin_index": len(SKIN_CATALOG),
             "weapon_index": len(START_WEAPONS),
             "enchant_index": len(START_ENCHANTS),
@@ -229,6 +274,7 @@ class CustomizationUI:
         ("weapon_index", "Relic Blade"),
         ("enchant_index", "Enchantment"),
         ("spell_index", "Starting Spell"),
+        ("robe","Robe"),("hat","Headpiece"),("armor","Armor"),("back","Back"),("dye","Ink & dye"),
     ]
 
     def __init__(self) -> None:
@@ -259,7 +305,9 @@ class CustomizationUI:
         elif key in (pygame.K_RIGHT, pygame.K_d) and self.selected_row < len(self.ROWS):
             custom.cycle(self.ROWS[self.selected_row][0], 1)
             self._particles.clear()
-        elif key in (pygame.K_RETURN, pygame.K_SPACE):
+        elif key == pygame.K_RETURN:
+            return "enter_arena"
+        elif key == pygame.K_SPACE:
             if self.selected_row == len(self.ROWS):
                 return "enter_arena"
             custom.cycle(self.ROWS[self.selected_row][0], 1)
@@ -273,10 +321,10 @@ class CustomizationUI:
         panel_x = int(w * 0.49)
         panel_w = int(w * 0.45)
         start_y = 228
-        row_h = 60
+        row_h = 38
         mx, my = pos
         for idx, (field_name, _) in enumerate(self.ROWS):
-            r = pygame.Rect(panel_x, start_y + idx * row_h, panel_w, row_h - 10)
+            r = pygame.Rect(panel_x, start_y + idx * row_h, panel_w, row_h - 4)
             if r.collidepoint(mx, my):
                 self.selected_row = idx
                 delta = -1 if mx < r.centerx else 1
@@ -393,7 +441,7 @@ class CustomizationUI:
         self._update_and_draw_skin_aura(surface, skin, cx, cy, time_s)
 
         # Render full, cohesive Gustave Dore x Trench Crusade skin sprite with skin-specific animation!
-        spr = atlas.get_sprite(skin.sprite_key, 1) if atlas is not None else None
+        spr = custom.preview(atlas) if atlas is not None else None
         if spr is not None:
             # Ground shadow
             pygame.draw.ellipse(surface, PALETTE["ink_void"], (cx - 84, prev_rect.bottom - 108, 168, 22))
@@ -448,15 +496,17 @@ class CustomizationUI:
             surface.blit(line, (info_r.left + 14, info_r.top + offset))
 
         start_y = 228
-        row_h = 60
+        row_h = 38
         values = [
             f"{skin.name}  ({(custom.skin_index % len(SKIN_CATALOG)) + 1}/{len(SKIN_CATALOG)})",
             custom.weapon_label,
             custom.enchantment_label,
             custom.spell_label,
+            *[v[getattr(custom,k)].replace("_"," ").title() or "Default" for k,v in LAYER.items()],
+            DYES[custom.dye][0],
         ]
         for idx, (_, label) in enumerate(self.ROWS):
-            r = pygame.Rect(panel_x, start_y + idx * row_h, panel_w, row_h - 10)
+            r = pygame.Rect(panel_x, start_y + idx * row_h, panel_w, row_h - 4)
             sel = idx == self.selected_row
             pygame.draw.rect(surface, (44, 38, 46) if sel else (24, 21, 26), r)
             pygame.draw.rect(surface, skin.accent_color if sel else PALETTE["slate_etch"], r, 2 if sel else 1)

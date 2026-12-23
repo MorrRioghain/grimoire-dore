@@ -1,5 +1,6 @@
 """Arena-only pages and loot. The platformer's quest catalogue stays independent."""
 from enum import Enum
+from src.fps.isaac_items import GEAR
 from src.contracts import SpellId, SpellDefinition, SpellTier
 from src.magic.spells import SPELL_CATALOG as SHARED
 
@@ -63,17 +64,12 @@ for stage, (sid, (name, tier, cost, cd, color, desc)) in enumerate(SUMMONS.items
     PAGES[sid] = (tier, f"Boss {stage}", desc)
     SPELL_CATALOG[sid] = SpellDefinition(sid, name, SpellTier.ARCANE, cost, cd, desc, name, color)
 
-RELIC_TIERS = {
-    "crickets_censer": "Common", "twenty_twenty": "Common", "soy_inkwell": "Common",
-    "spoon_bender": "Rare", "inner_eye": "Rare", "tiny_planet": "Rare",
-    "polyphemus_monocle": "Epic", "ipecac_phial": "Epic",
-    "brimstone_chalice": "Legendary", "sacred_heart": "Legendary",
-}
+RELIC_TIERS = {k:v[1] for k,v in GEAR.items()}
 
 
 def draw_relics(catalog, owned, depth, rng):
     """Draw without replacement, exhausting unseen items before repeats."""
-    weights = dict(zip(("Common","Rare","Epic","Legendary"), (10, 5 + depth, 2 + 2 * depth, 1 + 2 * depth)))
+    weights = dict(zip(("Common","Uncommon","Rare","Epic","Legendary"), (10,8, 5 + depth, 2 + 2 * depth, 1 + 2 * depth)))
     picks = []
     for _ in range(4):
         pool = [k for k in catalog if k not in owned and k not in picks]

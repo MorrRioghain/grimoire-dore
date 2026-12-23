@@ -3,7 +3,7 @@ import math
 from src.contracts import SpellId
 from src.fps.folio import ArenaPage as Page, SEALS, SPELL_CATALOG, RELIC_TIERS
 
-COST = {"Common": 28, "Rare": 42, "Epic": 62, "Legendary": 85}
+COST = {"Uncommon": 35, "Common": 28, "Rare": 42, "Epic": 62, "Legendary": 85}
 EXTRA = ((Page.DAGGERS, SpellId.GALE_SIGIL), (Page.SERPENT, SpellId.IRON_BRAMBLE),
          (SpellId.AEGIS_HALO,), (Page.STILL,), (Page.CHAIN,), (), (), ())
 

@@ -15,6 +15,7 @@ import trimesh
 from src.config import PALETTE
 from src.fps.arc_fx import draw_arcs
 from src.fps.vaults import ACCENTS, vault_mesh
+from src.fps.illuminations import effects, weapon, focus
 from src.fps.seals import draw_seals
 from src.fps.chapters import TINTS
 from src.fps.textures import campaign_floor
@@ -809,6 +810,7 @@ class ModernGL3DRenderer:
             clip = self._last_vp @ np.array([x, .93, y, 1])
             if clip[3] > .15:
                 return w*.5*(1+clip[0]/clip[3]), h*.5*(1-clip[1]/clip[3])
+        effects(surface,world,time_s,project)
         draw_seals(surface,world,project,models=True)
         if world.arcs:
             draw_arcs(surface, world.arcs, project)
@@ -867,19 +869,14 @@ class ModernGL3DRenderer:
         swing_arc = math.sin(swing_p * math.pi)
 
         vm_tome = self._fps_sprites.get("vm_tome")
+        lx = int(w * 0.14 - bob_x * 0.6 + cast_p * 64)
+        ly = int(h * 0.89 + bob_y - cast_p * 50)
         if vm_tome is not None:
-            lx = int(w * 0.14 - bob_x * 0.6 + cast_p * 64)
-            ly = int(h * 0.89 + bob_y - cast_p * 50)
             tr = pygame.transform.rotozoom(vm_tome, -6.0 + cast_p * 12.0, 0.84 + cast_p * 0.10)
             surface.blit(tr, tr.get_rect(center=(lx + 14, ly - 10)))
 
-        is_great = world.active_weapon == WeaponType.GREATSWORD
-        vm_w = self._fps_sprites.get("vm_greatsword" if is_great else "vm_dagger")
-        if vm_w is not None:
-            rx = int(w * 0.84 + bob_x * 0.8 - swing_arc * 240)
-            ry = int(h * 0.87 + bob_y - swing_arc * 88)
-            wr = pygame.transform.rotozoom(vm_w, swing_arc * 48.0 + math.sin(time_s * 3.0) * 1.8, 0.88 if is_great else 0.84)
-            surface.blit(wr, wr.get_rect(center=(rx, ry - (34 if is_great else 12))))
+        focus(surface,world,self._item_sprites,lx+14,ly-6,time_s)
+        weapon(surface,world,custom,time_s,bob_x,bob_y,swing_arc)
 
         if world.dash_timer > 0.0:
             edge = pygame.Surface((w, h), pygame.SRCALPHA)

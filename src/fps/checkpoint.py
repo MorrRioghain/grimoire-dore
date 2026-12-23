@@ -4,7 +4,7 @@ from pathlib import Path
 from src.contracts import EnchantmentType, WeaponType
 from src.fps.arena_world import ArenaWorld, LAYERS
 from src.fps.folio import PAGES
-from src.fps.isaac_items import RELIC_CATALOG, IsaacSynergyStats
+from src.fps.isaac_items import RELIC_CATALOG
 from src.magic.quests import QuestSystem
 
 SAVE = Path.home()/".grimoire-dore"/"campaign.json"
@@ -16,7 +16,7 @@ def save(w, path=SAVE):
     data = dict(stage=w.layer_index, level=w.level, xp=w.xp, kills=w.kills,
                 hp=w.hp, ink=w.mana, spells=w.unlocked_spells, slots=w.spell_slots,
                 selected=w.equipped_spell, relics=[r.id for r in w.relics],
-                gold=w.gold, stock=[w.chest.relic.id]+[r.id for r in w.stock],
+                gold=w.gold, slots_gear=w.slots, ranks=w.ranks, stock=[w.chest.relic.id]+[r.id for r in w.stock],
                 enchantments=w.unlocked_enchantments, enchant=w.active_enchantment,
                 weapon=w.active_weapon,
                 quests={k:[q.active,q.completed,[o.current_count for o in q.objectives]]
@@ -41,8 +41,14 @@ def resume(path=SAVE):
     w.equipped_spell_idx = w.unlocked_spells.index(ids[d["selected"]])
     w.unlocked_enchantments = list(map(EnchantmentType,d["enchantments"]))
     w.active_enchantment,w.active_weapon = EnchantmentType(d["enchant"]),WeaponType(d["weapon"])
-    w.relics = [RELIC_CATALOG[k] for k in d["relics"]]
-    w.synergy = IsaacSynergyStats.from_relics(w.relics)
+    if "slots_gear" in d:
+        w.relics = [RELIC_CATALOG[k] for k in d["relics"]]
+        w.slots, w.ranks = d["slots_gear"], d["ranks"]
+        w.refresh()
+    else:
+        w.equip(3,int(w.active_weapon == WeaponType.GREATSWORD))
+        for key in d["relics"]:
+            w.stash(RELIC_CATALOG[key])
     w.gold = d.get("gold", 0)
     for key,q in w.quests.quests.items():
         q.active,q.completed,counts = d["quests"][key]

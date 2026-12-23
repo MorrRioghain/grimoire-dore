@@ -96,8 +96,9 @@ def test_preview_does_not_overwrite_save(tmp_path):
 def test_no_inventory_or_gold_underflow():
     w = ArenaWorld(QuestSystem())
     w.in_camp = True
+    before = list(w.relics)
     assert not w.buy(0)
-    assert not w.sold and not w.relics and w.gold == 0
+    assert not w.sold and w.relics == before and w.gold == 0
 
 
 def test_fire_serpent_bites_then_fires_five_times():

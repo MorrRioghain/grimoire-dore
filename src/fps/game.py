@@ -11,7 +11,7 @@ from src.config import FPS, PALETTE, SCREEN_HEIGHT, SCREEN_WIDTH, TITLE
 from src.contracts import EnchantmentType, SpellId, WeaponType
 from src.engine.art_loader import DoreArtAtlas
 from src.fps.arena_world import ArenaWorld, LAYERS
-from src.fps import checkpoint, camp
+from src.fps import checkpoint, camp, screens
 from src.fps.customization import CharacterCustomization, CustomizationUI
 from src.fps.raycaster import FPSRenderer
 from src.fps.tome_ui import GrimoireTomeUI, SPELL_META
@@ -47,7 +47,11 @@ class FPSGame:
         self.running = True
         self.time_s = 0.0
         # Start on Customization screen when interactive, or directly in playing mode when headless
-        self.mode: str = "playing" if headless else "customize"
+        self.mode = "playing" if headless else "title"
+        self.cursor = 0
+        self.notice = ""
+        self.previous = "title"
+        self.fresh = not headless
 
         self.atlas = DoreArtAtlas()
         self.custom = CharacterCustomization.load(_PROFILE_PATH)
@@ -55,7 +59,8 @@ class FPSGame:
         self.tome_ui = GrimoireTomeUI()
         self.quests = QuestSystem()
         self.world = ArenaWorld(self.quests)
-        self.world.apply_customization(self.custom)
+        if headless:
+            self.world.apply_customization(self.custom)
         if ModernGL3DRenderer is not None:
             try:
                 self.renderer = ModernGL3DRenderer(SCREEN_WIDTH, SCREEN_HEIGHT, self.atlas)
@@ -80,10 +85,31 @@ class FPSGame:
             pygame.mouse.get_rel()
 
     def enter_arena(self) -> None:
-        self.custom.save(_PROFILE_PATH)
-        self.world.apply_customization(self.custom)
+        if not self.headless:
+            self.custom.save(_PROFILE_PATH)
+        if self.fresh:
+            self.world.apply_customization(self.custom)
+        self.fresh = False
         self.mode = "playing"
         self._set_mouse_capture(True)
+
+    def new_run(self):
+        self.quests = QuestSystem()
+        self.world = ArenaWorld(self.quests)
+        self.mode = "customize"
+        self.fresh = True
+        self.notice = ""
+
+    def resume_run(self):
+        try:
+            self.world = checkpoint.resume()
+        except (OSError, ValueError, TypeError, KeyError, IndexError):
+            return False
+        self.quests = self.world.quests
+        self.mode = "playing"
+        self.fresh = False
+        self._set_mouse_capture(True)
+        return True
 
     def handle_events(self) -> None:
         for event in pygame.event.get():
@@ -91,6 +117,22 @@ class FPSGame:
                 self.running = False
                 return
 
+            if self.mode in ("title","gear","chart"):
+                screens.handle(self,event)
+                continue
+            if event.type == pygame.KEYDOWN and self.mode in ("playing","camp","paused"):
+                if event.key in (pygame.K_m, pygame.K_i):
+                    self.previous = self.mode
+                    self.notice = ""
+                    self.mode = "gear" if event.key == pygame.K_i else "chart"
+                    self.cursor = self.world.layer_index
+                    if self.mode == "gear":
+                        screens.select(self,3)
+                    self._set_mouse_capture(False)
+                    continue
+                if event.key == pygame.K_h and self.mode == "paused":
+                    self.mode, self.cursor, self.notice = "title",0,""
+                    continue
             if self.mode == "camp":
                 choice = None
                 if event.type == pygame.KEYDOWN:
@@ -115,28 +157,20 @@ class FPSGame:
 
             if self.mode == "victory":
                 if event.type == pygame.KEYDOWN and event.key == pygame.K_RETURN:
-                    self.quests = QuestSystem()
-                    self.world = ArenaWorld(self.quests)
-                    self.mode = "customize"
+                    self.mode,self.cursor,self.notice = "title",0,""
                 continue
 
             if self.mode == "customize":
                 if event.type == pygame.KEYDOWN:
                     if event.key == pygame.K_F5 and checkpoint.SAVE.is_file():
-                        try:
-                            self.world = checkpoint.resume()
-                        except (OSError, ValueError, TypeError, KeyError, IndexError):
-                            self.save_error = True
-                            continue
-                        self.quests = self.world.quests
-                        self.mode = "playing"
-                        self._set_mouse_capture(True)
+                        self.save_error = not self.resume_run()
                         continue
                     action = self.custom_ui.handle_key(event.key, self.custom)
                     if action == "enter_arena":
                         self.enter_arena()
                     elif action == "back":
-                        self.enter_arena()
+                        self.mode = "title" if self.fresh else "playing"
+                        self._set_mouse_capture(not self.fresh)
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     action = self.custom_ui.handle_click(event.pos, (SCREEN_WIDTH, SCREEN_HEIGHT), self.custom)
                     if action == "enter_arena":
@@ -176,11 +210,7 @@ class FPSGame:
                         self.world.in_camp = True
                         self._enter_camp()
                     elif event.key == pygame.K_q:
-                        self.world.active_weapon = (
-                            WeaponType.GREATSWORD
-                            if self.world.active_weapon == WeaponType.DAGGER
-                            else WeaponType.DAGGER
-                        )
+                        self.world.cycle_weapon()
                     elif event.key == pygame.K_e:
                         enchs = self.world.unlocked_enchantments
                         if enchs:
@@ -299,7 +329,11 @@ class FPSGame:
         # Mini skin portrait framed on the left of HUD
         port_r = pygame.Rect(24, 24, 68, 96)
         pygame.draw.rect(self.screen, (12, 10, 14), port_r)
-        spr = self.atlas.get_sprite(self.custom.skin.sprite_key, 1)
+        style = tuple(vars(self.custom).values())
+        if getattr(self,"portrait_style",None)!=style:
+            self.portrait_style = style
+            self.portrait = self.custom.preview(self.atlas)
+        spr = self.portrait
         if spr is not None:
             bounds = spr.get_bounding_rect(min_alpha=80)
             bounds.height = max(1, int(bounds.height*.54))
@@ -330,7 +364,7 @@ class FPSGame:
         self.screen.blit(self._font_sm.render(f"INK {int(self.world.mana)}/{int(self.world.max_mana)}", True, PALETTE["ink_void"] if sum(ink) > 450 else PALETTE["vellum"]), (tx + 6, 68))
 
         loadout = self._font_sm.render(
-            f"[Q] {self.world.active_weapon.value.upper()}  |  [E] {self.world.active_enchantment.value.upper()}",
+            f"[Q] {self.world.relics[self.world.slots[3]].name}  |  [E] {self.world.active_enchantment.value.upper()}",
             True,
             PALETTE["parchment"],
         )
@@ -352,7 +386,7 @@ class FPSGame:
         pygame.draw.rect(self.screen, PALETTE["slate_etch"], (18, 132, max(220, syn_surf.get_width() + 18), 24), 1)
         self.screen.blit(syn_surf, (26, 136))
 
-        for r_idx, rel in enumerate(self.world.relics[:8]):
+        for r_idx, rel in enumerate(self.world.worn):
             rx_i = 20 + r_idx * 34
             box = pygame.Rect(rx_i, 160, 30, 30)
             pygame.draw.rect(self.screen, (18, 16, 20), box)
@@ -511,7 +545,7 @@ class FPSGame:
 
         # Bottom controls hint
         hint = self._font_sm.render(
-            "WASD Move | Ctrl Slide/Slam | LMB Strike/Parry | RMB Cast | 1-6 Spells | [T] Grimoire Build Tome | [C] Wardrobe",
+            "WASD Move | Ctrl Slide/Slam | LMB Strike/Parry | RMB Cast | 1-6 Spells | T Grimoire | I Gear | M Map | C Wardrobe",
             True,
             PALETTE["ash_light"],
         )
@@ -524,12 +558,15 @@ class FPSGame:
             self.screen.blit(fl, (0, 0))
 
     def render(self) -> None:
+        if self.mode in ("title","gear","chart"):
+            screens.render(self)
+            return
         if self.mode == "customize":
             self.custom_ui.draw(self.screen, self.custom, self.atlas, self.time_s)
             if checkpoint.SAVE.is_file():
                 label = "Checkpoint unreadable" if self.save_error else "[F5] Resume last stage checkpoint"
                 hint = self._font_md.render(label,True,PALETTE["solar_gold"])
-                self.screen.blit(hint,hint.get_rect(center=(927,568)))
+                self.screen.blit(hint,hint.get_rect(center=(927,652)))
             return
 
         if self.mode == "camp":
@@ -551,14 +588,14 @@ class FPSGame:
             w = self.world
             for i,line in enumerate(("THE LAST STAR FALLS", "Campaign complete   /   Eight gates sealed",
                                      f"Level {w.level}    /    {w.kills} foes slain    /    {len(w.unlocked_spells)} pages",
-                                     "[Enter] Return to wardrobe")):
+                                     "[Enter] Return to title")):
                 label = (self._font_lg if not i else self._font_md).render(line,True,PALETTE["solar_gold"] if not i else PALETTE["parchment"])
                 self.screen.blit(label,label.get_rect(center=(640,276+i*52)))
         elif self.mode == "paused":
             veil = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
             veil.fill((*PALETTE["ink_void"], 170))
             self.screen.blit(veil, (0, 0))
-            t = self._font_lg.render("PAUSED — [ESC] Resume  |  [C] Customize Character", True, PALETTE["parchment"])
+            t = self._font_lg.render("PAUSED — [ESC] Resume  |  [C] Wardrobe   |   [H] Title (unsaved progress lost)", True, PALETTE["parchment"])
             self.screen.blit(t, (SCREEN_WIDTH // 2 - t.get_width() // 2, SCREEN_HEIGHT // 2 - 16))
         elif self.mode == "grimoire":
             self.tome_ui.draw(self.screen, self.world, self.quests, self.renderer._item_sprites)

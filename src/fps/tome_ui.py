@@ -87,9 +87,7 @@ class GrimoireTomeUI:
                 return None
 
         if self._weap_rect and self._weap_rect.collidepoint(pos):
-            world.active_weapon = (
-                WeaponType.GREATSWORD if world.active_weapon == WeaponType.DAGGER else WeaponType.DAGGER
-            )
+            world.cycle_weapon()
         elif self._ench_rect and self._ench_rect.collidepoint(pos):
             enchs = world.unlocked_enchantments
             if enchs:
@@ -250,7 +248,7 @@ class GrimoireTomeUI:
         self._ench_rect = pygame.Rect(rp.left + rp.width // 2 + 8, wy, rp.width // 2 - 8, 42)
         pygame.draw.rect(surface, (30, 24, 30), self._weap_rect)
         pygame.draw.rect(surface, PALETTE["parchment"], self._weap_rect, 1)
-        wt = self._font_md.render(f"Blade: {world.active_weapon.value.upper()}", True, PALETTE["vellum"])
+        wt = self._font_md.render(f"{world.relics[world.slots[3]].name}", True, PALETTE["vellum"])
         surface.blit(wt, (self._weap_rect.centerx - wt.get_width() // 2, self._weap_rect.centery - wt.get_height() // 2))
 
         pygame.draw.rect(surface, (30, 24, 30), self._ench_rect)
@@ -260,12 +258,12 @@ class GrimoireTomeUI:
 
         # Collected Relics List
         ry = wy + 58
-        surface.blit(self._font_hd.render(f"COLLECTED RELICS ({len(world.relics)}):", True, PALETTE["parchment"]), (rp.left, ry))
+        surface.blit(self._font_hd.render(f"EQUIPPED ({len(world.worn)}):", True, PALETTE["parchment"]), (rp.left, ry))
         ry += 28
-        if not world.relics:
+        if not world.worn:
             surface.blit(self._font_sm.render("No relics claimed yet. Open chests or trade at camp.", True, PALETTE["ash_light"]), (rp.left, ry))
         else:
-            for r_idx, rel in enumerate(world.relics[-10:]):
+            for r_idx, rel in enumerate(world.worn[-10:]):
                 row_y = ry + r_idx * 28
                 box = pygame.Rect(rp.left, row_y, 26, 26)
                 pygame.draw.rect(surface, (18, 16, 22), box)
