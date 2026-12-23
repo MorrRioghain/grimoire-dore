@@ -191,7 +191,7 @@ class FPSGame:
         w, h = SCREEN_WIDTH, SCREEN_HEIGHT
         ink = self.custom.ink_color
 
-        # Crosshair + hit-marker
+        # Crosshair + hit-marker + Off-screen Enemy Directional Tracking Chevrons
         cx, cy = w // 2, h // 2
         ch_col = PALETTE["solar_gold"] if self.world.hit_marker_timer > 0 else PALETTE["parchment"]
         pygame.draw.line(self.screen, ch_col, (cx - 10, cy), (cx - 3, cy), 2)
@@ -201,6 +201,27 @@ class FPSGame:
         if self.world.hit_marker_timer > 0:
             for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
                 pygame.draw.line(self.screen, PALETTE["abyss_crimson"], (cx + dx * 5, cy + dy * 5), (cx + dx * 13, cy + dy * 13), 2)
+
+        # Off-screen enemy radar chevrons around crosshair (so flanking monsters are easy to track!)
+        for e in self.world.enemies:
+            if e.dead:
+                continue
+            dx, dy = e.x - self.world.player_x, e.y - self.world.player_y
+            dist = math.hypot(dx, dy)
+            if dist > 12.0:
+                continue
+            rel = (math.atan2(dy, dx) - self.world.player_yaw + math.pi) % math.tau - math.pi
+            if abs(rel) > 0.65:
+                rad = 58.0
+                # Map relative angle around crosshair ring (0 = up/ahead, +pi/2 = right, -pi/2 = left)
+                screen_ang = rel - math.pi * 0.5
+                ix = cx + math.cos(screen_ang) * rad
+                iy = cy + math.sin(screen_ang) * rad
+                tip = (int(ix + math.cos(screen_ang) * 11), int(iy + math.sin(screen_ang) * 11))
+                l_pt = (int(ix + math.cos(screen_ang + 2.3) * 8), int(iy + math.sin(screen_ang + 2.3) * 8))
+                r_pt = (int(ix + math.cos(screen_ang - 2.3) * 8), int(iy + math.sin(screen_ang - 2.3) * 8))
+                col = PALETTE["solar_gold"] if (e.is_boss or e.anim_state == "windup") else PALETTE["abyss_crimson"]
+                pygame.draw.polygon(self.screen, col, [tip, l_pt, r_pt])
 
         # Top-Left: Pilgrim status + Dead Cells-style live Skin Portrait Badge
         panel = pygame.Rect(18, 18, 344, 108)

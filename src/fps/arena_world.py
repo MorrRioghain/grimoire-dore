@@ -18,28 +18,26 @@ from src.magic.quests import QuestSystem
 from src.magic.spells import SPELL_CATALOG
 
 
-# 20x20 Multi-Elevation Cathedral Arena
-# 0=open, 1=ashlar stone (tall), 2=fluted cathedral spire (extra tall),
-# 3=ossuary skull wall, 4=scriptorium bookshelf, 5=wrought-iron gate
+# 20x20 Open Multi-Elevation Cathedral Arena (wide sightlines for readable ULTRAKILL combat!)
 ARENA_LAYOUT = [
     "11111111111111111111",
     "13000044000044000031",
+    "10000000000000000001",
     "10020000000000002001",
-    "10000000200200000001",
     "14000000000000000041",
-    "14002000000000020041",
-    "10000005000050000001",
-    "10000000000000000001",
-    "10200000022000000201",
+    "14000000000000000041",
+    "10000020000002000001",
     "10000000000000000001",
     "10000000000000000001",
-    "10200000022000000201",
+    "10200000000000000201",
     "10000000000000000001",
-    "10000005000050000001",
-    "13002000000000020031",
+    "10000000000000000001",
+    "10000020000002000001",
+    "10000000000000000001",
     "13000000000000000031",
-    "10000000200200000001",
+    "13000000000000000031",
     "10020000000000002001",
+    "10000000000000000001",
     "13000033000033000031",
     "11111111111111111111",
 ]
@@ -125,6 +123,11 @@ class ArenaEnemy:
     hurt_timer: float = 0.0
     burn_timer: float = 0.0
     attack_cd: float = 0.8
+    anim_state: str = "idle"  # "idle", "walk", "windup", "attack", "hurt"
+    anim_time: float = 0.0
+    windup_timer: float = 0.0
+    attack_anim_timer: float = 0.0
+    facing_yaw: float = 0.0
     dead: bool = False
 
 
@@ -793,14 +796,16 @@ class ArenaWorld:
                 alive_projs.append(p)
         self.projectiles = alive_projs
 
-        # Enemies (with vertical knockup gravity!)
+        # Enemies (with readable spacing, attack windup telegraphs, and smooth animation states!)
         alive_enemies = 0
         for e in self.enemies:
             if e.dead:
                 continue
             alive_enemies += 1
+            e.anim_time += dt
             e.hurt_timer = max(0.0, e.hurt_timer - dt)
             e.attack_cd = max(0.0, e.attack_cd - dt)
+            e.attack_anim_timer = max(0.0, e.attack_anim_timer - dt)
             if e.burn_timer > 0.0:
                 e.burn_timer = max(0.0, e.burn_timer - dt)
                 self._damage_enemy(e, 9.0 * dt, EnchantmentType.NONE)
@@ -814,22 +819,46 @@ class ArenaWorld:
 
             dx, dy = self.player_x - e.x, self.player_y - e.y
             dist = math.hypot(dx, dy)
-            if 1.15 < dist < 12.0:
+            e.facing_yaw = math.atan2(dy, dx)
+
+            # Telegraph windup before striking/firing so players can react & PARRY!
+            if e.windup_timer > 0.0:
+                e.windup_timer -= dt
+                e.anim_state = "windup"
+                if e.windup_timer <= 0.0:
+                    e.attack_anim_timer = 0.25
+                    e.anim_state = "attack"
+                    if dist <= 2.1:
+                        self._damage_player(e.damage)
+                        e.attack_cd = 1.25
+                    else:
+                        col = PALETTE["solar_gold"] if e.kind == "eclipse_warden" else PALETTE["abyss_crimson"]
+                        d_safe = max(0.01, dist)
+                        self.projectiles.append(
+                            ArenaProjectile(e.x, e.y, (dx / d_safe) * 6.4, (dy / d_safe) * 6.4, e.damage * 0.75, 0.25, 2.4, "enemy", col)
+                        )
+                        e.attack_cd = 1.85 if e.is_boss else 2.4
+                continue
+
+            if e.hurt_timer > 0.0:
+                e.anim_state = "hurt"
+            elif e.attack_anim_timer > 0.0:
+                e.anim_state = "attack"
+            elif 1.85 < dist < 13.5:
+                e.anim_state = "walk"
                 nx = e.x + (dx / dist) * e.speed * dt
                 ny = e.y + (dy / dist) * e.speed * dt
                 if not self.is_blocked(nx, e.y, 0.35):
                     e.x = nx
                 if not self.is_blocked(e.x, ny, 0.35):
                     e.y = ny
-            if dist <= 1.35 and e.attack_cd <= 0.0:
-                self._damage_player(e.damage)
-                e.attack_cd = 1.15
-            elif 3.0 < dist < 9.5 and e.attack_cd <= 0.0 and e.kind in ("ink_wraith", "eclipse_warden", "hollow_engraver"):
-                col = PALETTE["solar_gold"] if e.kind == "eclipse_warden" else PALETTE["abyss_crimson"]
-                self.projectiles.append(
-                    ArenaProjectile(e.x, e.y, (dx / dist) * 6.2, (dy / dist) * 6.2, e.damage * 0.75, 0.25, 2.2, "enemy", col)
-                )
-                e.attack_cd = 1.75 if e.is_boss else 2.3
+            else:
+                e.anim_state = "idle"
+
+            if dist <= 1.95 and e.attack_cd <= 0.0:
+                e.windup_timer = 0.38
+            elif 3.2 < dist < 10.5 and e.attack_cd <= 0.0 and e.kind in ("ink_wraith", "eclipse_warden", "hollow_engraver"):
+                e.windup_timer = 0.45
 
         # Layer Clear -> Open Golden Descent Gate to next deeper ULTRAKILL Layer!
         if alive_enemies == 0 and self.descent_gate is None:

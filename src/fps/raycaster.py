@@ -12,6 +12,7 @@ from src.config import PALETTE
 from src.contracts import EnchantmentType, SpellId, WeaponType
 from src.engine.art_loader import DoreArtAtlas
 from src.fps.customization import CharacterCustomization
+from src.fps.mesh3d import MeshyModelBank
 
 _VFX_DIR = Path(__file__).resolve().parents[2] / "assets" / "vfx"
 _FPS_DIR = Path(__file__).resolve().parents[2] / "assets" / "fps"
@@ -29,13 +30,13 @@ _ENCHANT_COLORS: dict[EnchantmentType, tuple[int, int, int]] = {
 class FPSRenderer:
     """Renders the 3D Gustave Dore cathedral arena, Trench Crusade billboards, and FPS hands."""
 
-    def __init__(self, width: int, height: int, atlas: DoreArtAtlas, internal_w: int = 320, internal_h: int = 180) -> None:
+    def __init__(self, width: int, height: int, atlas: DoreArtAtlas, internal_w: int = 480, internal_h: int = 270) -> None:
         self.width = width
         self.height = height
         self.atlas = atlas
         self.rw = internal_w
         self.rh = internal_h
-        self.fov = math.radians(68.0)
+        self.fov = math.radians(90.0)
 
         self._fb = np.zeros((self.rw, self.rh, 3), dtype=np.uint8)
         self._render_surf = pygame.Surface((self.rw, self.rh))
@@ -45,13 +46,15 @@ class FPSRenderer:
         self._cam_x = (2.0 * np.arange(self.rw, dtype=np.float32) / float(self.rw)) - 1.0
         self._y_idx = np.arange(self.rh, dtype=np.int32)
 
-        # Load 64x64 NumPy wall textures from Gustave Dore atlas
-        self._tex_size = 64
+        # Load 128x128 high-res NumPy wall & floor textures from Gustave Dore atlas
+        self._tex_size = 128
         self._wall_textures: dict[int, np.ndarray] = self._build_wall_textures()
+        self._floor_tex: np.ndarray = self._wall_textures[1]
         self._sky_strips: dict[str, np.ndarray] = {}
         self._sky_strip: np.ndarray = self._get_sky_strip("nave_of_ash")
         self._vfx_sprites: dict[str, pygame.Surface] = self._load_vfx_sprites()
         self._fps_sprites: dict[str, pygame.Surface] = self._load_fps_sprites()
+        self._mesh_bank = MeshyModelBank()
 
     def _load_fps_sprites(self) -> dict[str, pygame.Surface]:
         out: dict[str, pygame.Surface] = {}
@@ -169,15 +172,25 @@ class FPSRenderer:
         sky_cols = (np.arange(self.rw) + sky_shift) % sky_w
         self._fb[:, :horizon_clamped, :] = sky_strip[sky_cols, :horizon_clamped, :]
 
-        # Floor chiaroscuro gradient (dark ink at horizon -> weathered flagstone near feet)
+        # True vectorized 3D perspective textured cathedral flagstone floor casting!
         floor_rows = self.rh - horizon_clamped
         if floor_rows > 0:
-            t = np.linspace(0.0, 1.0, floor_rows, dtype=np.float32)[None, :, None]
-            # Subtle engraved stone perspective bands
-            band = ((np.arange(floor_rows, dtype=np.int32) // 4) % 2).astype(np.float32)[None, :, None]
-            base_floor = np.array([28.0, 25.0, 24.0], dtype=np.float32) + t * np.array([46.0, 41.0, 36.0], dtype=np.float32)
-            base_floor *= (0.92 + 0.08 * band)
-            self._fb[:, horizon_clamped:, :] = np.clip(base_floor, 0, 255).astype(np.uint8)
+            p_arr = np.maximum(1.0, (np.arange(horizon_clamped, self.rh, dtype=np.float32) - horizon + 0.5))
+            pos_z = (0.5 * self.rh) + pz * 36.0
+            row_dist = np.clip(pos_z / p_arr, 0.2, 24.0)  # (floor_rows,)
+            ray0_x, ray0_y = dir_x - plane_x, dir_y - plane_y
+            ray1_x, ray1_y = dir_x + plane_x, dir_y + plane_y
+            col_frac = (np.arange(self.rw, dtype=np.float32) / float(self.rw))[:, None]  # (rw, 1)
+            fx = px + row_dist[None, :] * (ray0_x + col_frac * (ray1_x - ray0_x))
+            fy = py + row_dist[None, :] * (ray0_y + col_frac * (ray1_y - ray0_y))
+            ts = self._tex_size
+            tx = (np.floor(fx * ts).astype(np.int32)) & (ts - 1)
+            ty = (np.floor(fy * ts).astype(np.int32)) & (ts - 1)
+            floor_rgb = self._floor_tex[tx, ty, :].astype(np.float32)
+            # Distance chiaroscuro fog on floor
+            f_fog = np.clip(np.exp(-row_dist * 0.13), 0.12, 1.0)[None, :, None]
+            floor_rgb = floor_rgb * f_fog * 0.82 + np.array([12.0, 10.0, 14.0], dtype=np.float32) * (1.0 - f_fog)
+            self._fb[:, horizon_clamped:, :] = np.clip(floor_rgb, 0, 255).astype(np.uint8)
 
         # Grand spell global lighting tint
         sun_active = world.active_sun is not None
@@ -513,35 +526,75 @@ class FPSRenderer:
                 continue
 
             if kind == "enemy":
-                spr = self.atlas.get_sprite(obj.kind, 1)
+                # Use real 3D Meshy .obj turntable view if imported, else animated Dore sprite
+                rel_ang = math.atan2(py - obj.y, px - obj.x) - getattr(obj, "facing_yaw", 0.0)
+                spr = self._mesh_bank.get_view(obj.kind, rel_ang) or self.atlas.get_sprite(obj.kind, 1)
                 if spr is None:
                     continue
-                height_mult = 1.45 if obj.is_boss else 0.92
-                spr_h = max(18, min(int(self.height * 1.15), int((self.height / ty) * height_mult)))
+                height_mult = 1.25 if obj.is_boss else 0.80
+                spr_h = max(18, min(int(self.height * 0.92), int((self.height / max(0.85, ty)) * height_mult)))
                 spr_w = max(14, int(spr_h * (spr.get_width() / max(1, spr.get_height()))))
-                bob = int(math.sin(time_s * 4.5 + obj.x) * (12 / max(1.0, ty))) if obj.kind in ("ink_wraith", "gargoyle") else 0
-                scaled = pygame.transform.smoothscale(spr, (spr_w, spr_h))
+
+                # Smooth Enemy Animation State Machine (walk stride, windup coil, attack lunge, hurt squash, hover)
+                astate = getattr(obj, "anim_state", "idle")
+                atime = float(getattr(obj, "anim_time", time_s))
+                sx_m, sy_m, tilt, bob = 1.0, 1.0, 0.0, 0
+                if obj.kind in ("ink_wraith", "gargoyle"):
+                    bob = int(math.sin(atime * 4.8 + obj.x) * (16 / max(1.0, ty)))
+                if astate == "walk":
+                    stride = math.sin(atime * 9.0 + obj.x)
+                    bob -= int(abs(stride) * (10 / max(1.0, ty)))
+                    tilt = stride * 5.5
+                elif astate == "windup":
+                    sx_m, sy_m, tilt = 1.12, 0.90, -8.0
+                elif astate == "attack":
+                    sx_m, sy_m, tilt = 1.16, 1.08, 10.0
+                elif astate == "hurt":
+                    sx_m, sy_m, tilt = 0.88, 1.12, -12.0
+
+                aw = max(12, int(spr_w * sx_m))
+                ah = max(16, int(spr_h * sy_m))
+                scaled = pygame.transform.smoothscale(spr, (aw, ah))
+                if abs(tilt) > 1.0:
+                    scaled = pygame.transform.rotate(scaled, tilt)
+
                 # Distance darkening
-                fog_v = max(55, min(255, int(255 * math.exp(-ty * 0.11))))
+                fog_v = max(70, min(255, int(255 * math.exp(-ty * 0.095))))
                 if fog_v < 245:
                     scaled.fill((fog_v, fog_v, fog_v, 255), special_flags=pygame.BLEND_RGBA_MULT)
+
                 foot_y = horizon_px + int((self.height * 0.5) / ty) + v_shift_px - int((getattr(obj, "z", 0.0) * 140.0) / ty)
+
+                # 3D Ground Shadow & Engraved Targeting Ring beneath feet (instant 3D depth readability!)
+                ring_w = max(24, min(180, int(spr_w * 0.82)))
+                ring_h = max(8, int(ring_w * 0.28))
+                ring_col = PALETTE["solar_gold"] if (obj.is_boss or astate == "windup") else PALETTE["abyss_crimson"]
+                pygame.draw.ellipse(surface, PALETTE["ink_void"], (screen_x - ring_w // 2, foot_y - ring_h // 2, ring_w, ring_h))
+                pygame.draw.ellipse(surface, ring_col, (screen_x - ring_w // 2, foot_y - ring_h // 2, ring_w, ring_h), 2)
+
+                # Attack Windup Telegraph Glow (clear parry/dodge cue!)
+                if astate == "windup":
+                    tel = self._vfx_sprites.get("ember" if obj.kind == "eclipse_warden" else "abyss")
+                    if tel is not None:
+                        trot = pygame.transform.rotozoom(tel, time_s * 180.0, (spr_h * 0.85) / max(1, tel.get_width()))
+                        surface.blit(trot, trot.get_rect(center=(screen_x, foot_y - ah // 2)), special_flags=pygame.BLEND_RGB_ADD)
+
                 dest = scaled.get_rect(midbottom=(screen_x, foot_y + bob))
                 surface.blit(scaled, dest)
 
                 if obj.hurt_timer > 0.0:
-                    flash = self.atlas.get_tinted_silhouette(obj.kind, 1, PALETTE["solar_white"], 160)
+                    flash = self.atlas.get_tinted_silhouette(obj.kind, 1, PALETTE["solar_white"], 155)
                     if flash is not None:
-                        surface.blit(pygame.transform.smoothscale(flash, (spr_w, spr_h)), dest)
+                        surface.blit(pygame.transform.smoothscale(flash, dest.size), dest)
 
-                # Floating HP bar above damaged enemy
-                if not obj.is_boss and obj.hp < obj.max_hp:
-                    bw = max(36, min(110, spr_w))
+                # Crisp HP bar above enemy (always shown for bosses or damaged foes)
+                if obj.is_boss or obj.hp < obj.max_hp:
+                    bw = max(44, min(140, spr_w))
                     bx = screen_x - bw // 2
-                    by = dest.top - 12
-                    pygame.draw.rect(surface, PALETTE["ink_void"], (bx - 1, by - 1, bw + 2, 7))
+                    by = dest.top - 14
+                    pygame.draw.rect(surface, PALETTE["ink_void"], (bx - 1, by - 1, bw + 2, 8))
                     fw = int(bw * max(0.0, obj.hp / max(1.0, obj.max_hp)))
-                    pygame.draw.rect(surface, PALETTE["abyss_crimson"], (bx, by, fw, 5))
+                    pygame.draw.rect(surface, PALETTE["solar_gold"] if obj.is_boss else PALETTE["abyss_crimson"], (bx, by, fw, 6))
 
             elif kind == "prop":
                 spr = self.atlas.get_prop(obj["kind"])
@@ -672,15 +725,15 @@ class FPSRenderer:
 
         # --- LEFT HAND: Real Engraved Illuminated Grimoire Tome & Floating Spell VFX ---
         cast_p = min(1.0, world.cast_anim_timer / 0.28) if world.cast_anim_timer > 0 else 0.0
-        lx = int(w * 0.16 - bob_x * 0.7 + cast_p * 74)
-        ly = int(h * 0.85 + bob_y - cast_p * 58)
+        lx = int(w * 0.14 - bob_x * 0.6 + cast_p * 68)
+        ly = int(h * 0.89 + bob_y - cast_p * 52)
 
         vm_tome = self._fps_sprites.get("vm_tome")
         if vm_tome is not None:
-            tome_rot = pygame.transform.rotozoom(vm_tome, -6.0 + cast_p * 12.0, 1.05 + cast_p * 0.12)
-            tome_dest = tome_rot.get_rect(center=(lx + 18, ly - 18))
+            tome_rot = pygame.transform.rotozoom(vm_tome, -6.0 + cast_p * 12.0, 0.84 + cast_p * 0.10)
+            tome_dest = tome_rot.get_rect(center=(lx + 14, ly - 10))
             surface.blit(tome_rot, tome_dest)
-            sig_x, sig_y = tome_dest.centerx + int(cast_p * 24), tome_dest.top - 22 - int(cast_p * 24)
+            sig_x, sig_y = tome_dest.centerx + int(cast_p * 22), tome_dest.top - 18 - int(cast_p * 20)
         else:
             book_r = pygame.Rect(lx - 48, ly - 68, 108, 66)
             pygame.draw.rect(surface, PALETTE["ink_deep"], book_r)
@@ -692,7 +745,7 @@ class FPSRenderer:
         vfx_key = "gale" if eq == SpellId.GALE_SIGIL else ("bramble" if eq == SpellId.IRON_BRAMBLE else ("ember" if eq == SpellId.SUMMON_SUN else ("abyss" if eq == SpellId.SUMMON_MONSTROSITY else "quill")))
         hand_vfx = self._vfx_sprites.get(vfx_key)
         if hand_vfx is not None:
-            sc = 0.62 + cast_p * 0.50 + math.sin(time_s * 5.0) * 0.04
+            sc = 0.50 + cast_p * 0.44 + math.sin(time_s * 5.0) * 0.04
             rot = pygame.transform.rotozoom(hand_vfx, time_s * 75.0, sc)
             surface.blit(rot, rot.get_rect(center=(sig_x, sig_y)), special_flags=pygame.BLEND_RGB_ADD)
             surface.blit(rot, rot.get_rect(center=(sig_x, sig_y)))
@@ -704,13 +757,13 @@ class FPSRenderer:
         vm_key = "vm_greatsword" if is_great else "vm_dagger"
         vm_weapon = self._fps_sprites.get(vm_key)
 
-        rx = int(w * 0.80 + bob_x - swing_arc * 260)
-        ry = int(h * 0.82 + bob_y - swing_arc * 95)
+        rx = int(w * 0.84 + bob_x * 0.8 - swing_arc * 240)
+        ry = int(h * 0.87 + bob_y - swing_arc * 88)
 
         if vm_weapon is not None:
             rot_deg = swing_arc * 48.0 + math.sin(time_s * 3.0) * 1.8
-            w_surf = pygame.transform.rotozoom(vm_weapon, rot_deg, 1.05 if is_great else 1.0)
-            w_dest = w_surf.get_rect(center=(rx, ry - (48 if is_great else 18)))
+            w_surf = pygame.transform.rotozoom(vm_weapon, rot_deg, 0.88 if is_great else 0.84)
+            w_dest = w_surf.get_rect(center=(rx, ry - (34 if is_great else 12)))
             surface.blit(w_surf, w_dest)
 
             # Animated enchantment VFX licking along the real blade
