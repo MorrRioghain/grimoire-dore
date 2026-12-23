@@ -178,6 +178,49 @@ class CharacterCustomization:
             return cls()
 
 
+def _regalia(surface, skin, cx, cy, time_s, front):
+    """Layer orbiting accessories on either side of the mage's silhouette."""
+    brass = (188, 143, 76)
+    dark = (21, 16, 26)
+    glow = skin.accent_color
+    if not front:
+        for radius in (147, 152, 176):
+            pygame.draw.circle(surface, (89, 69, 49), (cx, cy), radius, 1)
+        for i in range(48):
+            a = math.tau*i/48 + time_s*.045
+            v = pygame.Vector2(math.cos(a), math.sin(a))
+            origin = pygame.Vector2(cx,cy)
+            pygame.draw.line(surface, brass, origin+v*154, origin+v*(174 if i%4==0 else 160))
+    for i in range(3):
+        a = math.tau*i/3 + time_s*.64
+        if (math.sin(a)>0) != front:
+            continue
+        x = round(cx+168*math.cos(a))
+        y = round(cy+42+55*math.sin(a)+18*math.cos(a))
+        r = round(10+2*math.sin(a))
+        if skin.id == "astral_archmage":
+            pygame.draw.circle(surface, dark, (x,y), r)
+            pygame.draw.circle(surface, glow, (x,y), r, 1)
+            pygame.draw.ellipse(surface, brass, (x-r-6,y-4,2*r+12,8), 2)
+            pygame.draw.circle(surface, PALETTE["solar_white"], (x-3,y-3), 3)
+        elif skin.id == "plague_alchemist":
+            pygame.draw.rect(surface, brass, (x-4,y-r-6,8,9))
+            pygame.draw.circle(surface, dark, (x,y), r)
+            pygame.draw.circle(surface, skin.secondary_color, (x,y+2), r-3)
+            pygame.draw.circle(surface, brass, (x,y), r, 2)
+            pygame.draw.circle(surface, PALETTE["solar_white"], (x-4,y-3), 2)
+        else:
+            # Silver nibs or suspended, blood-red reliquaries.
+            if skin.id == "abyssal_warlock":
+                for j in range(5):
+                    pygame.draw.ellipse(surface, brass, (x-2,y-r*2-6*j,5,8), 1)
+            shape = [(x,y-2*r),(x+r,y-r//3),(x,y+2*r),(x-r,y-r//3)]
+            pygame.draw.polygon(surface,dark,shape)
+            pygame.draw.polygon(surface,brass,shape,2)
+            pygame.draw.line(surface,glow,(x,y-r),(x,y+r),3)
+            pygame.draw.circle(surface,glow,(x,y-3),4)
+
+
 class CustomizationUI:
     """Dead Cells-inspired Outfit & Skin Selector with live animated skin auras and effects."""
 
@@ -345,6 +388,7 @@ class CustomizationUI:
             pygame.draw.circle(gs, (*skin.accent_color, a_g), (r_g, r_g), r_g)
             surface.blit(gs, (cx - r_g, cy - r_g))
 
+        _regalia(surface, skin, cx, cy-12, time_s, False)
         # Live animated skin particles behind character
         self._update_and_draw_skin_aura(surface, skin, cx, cy, time_s)
 
@@ -381,6 +425,7 @@ class CustomizationUI:
             dest = anim_spr.get_rect(midbottom=(cx, prev_rect.bottom - 94 + bob))
             surface.blit(anim_spr, dest)
 
+        _regalia(surface, skin, cx, cy-12, time_s, True)
         # Skin Name & Title plate inside showcase
         name_s = self._font_lg.render(skin.name.upper(), True, PALETTE["vellum"])
         title_s = self._font_small.render(skin.title, True, skin.accent_color)
@@ -397,8 +442,10 @@ class CustomizationUI:
         pygame.draw.rect(surface, skin.accent_color, info_r, 1)
         eff_s = self._font_small.render(f"Skin Effect: {skin.effect_desc}", True, skin.accent_color)
         lore_s = self._font_small.render(skin.lore, True, PALETTE["parchment"])
-        surface.blit(eff_s, (info_r.left + 14, info_r.top + 14))
-        surface.blit(lore_s, (info_r.left + 14, info_r.top + 42))
+        for line, offset in ((eff_s, 14), (lore_s, 42)):
+            if line.get_width() > info_r.width - 28:
+                line = pygame.transform.smoothscale(line, (info_r.width - 28, line.get_height()))
+            surface.blit(line, (info_r.left + 14, info_r.top + offset))
 
         start_y = 228
         row_h = 60

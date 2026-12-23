@@ -124,6 +124,9 @@ class MeshyModelBank:
         self._load_available()
 
     def _load_available(self) -> None:
+        from src.fps.effigies import KINDS, portrait
+        for kind in KINDS:
+            self._turntables[kind] = [portrait(kind)]
         baked_dir = self.models_dir / "baked"
         if baked_dir.is_dir():
             groups: dict[str, list[Path]] = {}
@@ -133,6 +136,8 @@ class MeshyModelBank:
                     kind = stem.rsplit("_", 1)[0].lower()
                     groups.setdefault(kind, []).append(png)
             for kind, paths in groups.items():
+                if kind in KINDS:
+                    continue
                 frames: list[pygame.Surface] = []
                 for p in paths:
                     try:

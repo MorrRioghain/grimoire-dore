@@ -13,6 +13,9 @@ import pygame
 import trimesh
 
 from src.config import PALETTE
+from src.fps.arc_fx import draw_arcs
+from src.fps.effigies import KINDS, effigy
+from src.fps.folio import TIERS, PAGES, RELIC_TIERS
 from src.contracts import EnchantmentType, SpellId, WeaponType
 from src.engine.art_loader import DoreArtAtlas
 from src.fps.customization import CharacterCustomization
@@ -170,7 +173,7 @@ void main() {
     // Dramatic Fresnel chiaroscuro rim highlight + ink silhouette outline
     float ndotv = clamp(dot(N, V), 0.0, 1.0);
     float rim = pow(1.0 - ndotv, 2.5) * 0.52;
-    float ink_edge = smoothstep(0.22, 0.09, ndotv);
+    float ink_edge = 1.0 - smoothstep(0.09, 0.22, ndotv);
 
     float light = clamp(0.24 + diff_key * 0.65 + diff_torch + rim, 0.14, 1.50) * u_sun_boost;
 
@@ -178,7 +181,17 @@ void main() {
     if (u_use_tex == 1) {
         albedo *= texture(u_tex, v_uv).rgb;
     } else if (u_use_tex == 2) {
-        albedo *= sample_triplanar(v_local_pos, v_local_norm);
+        vec3 grain = sample_triplanar(v_local_pos, v_local_norm);
+        albedo *= grain;
+        int mat = int(v_uv.x + 0.5);
+        if (mat == 1) albedo = vec3(.06,.055,.125) + grain*.24;
+        if (mat == 2) albedo = vec3(.87,.56,.20) * (.78 + .44*grain.r);
+        if (mat == 3) albedo = vec3(.022,.013,.033);
+        if (mat == 4) albedo = vec3(1.7,1.13,.38);
+        if (mat == 5) albedo = vec3(.76,.67,.54);
+        if (mat == 6) albedo = vec3(.24,.28,.36) + .28*grain;
+        if (mat == 2 || mat == 6)
+            albedo += .55*pow(max(dot(reflect(-L_key,N),V),0.0),18.0);
     }
     vec3 col = albedo * u_zone_tint * light;
 
@@ -274,62 +287,16 @@ def _trimesh_to_vbo_data(mesh: trimesh.Trimesh, max_faces: int = 16000) -> np.nd
     tri_n = np.repeat(fn[:, None, :], 3, axis=1)
     tri_uv = np.zeros((len(faces), 3, 2), dtype=np.float32)
 
+    if "material" in mesh.metadata:
+        tri_uv[:, :, 0] = mesh.metadata["material"][faces]
+    elif len(faces) > 5000:
+        # Area-weighted normals suppress voxel facets on the imported scans.
+        normals = np.zeros_like(verts)
+        np.add.at(normals, faces.ravel(), np.repeat(np.cross(e1, e2), 3, axis=0))
+        normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-8)
+        tri_n = 0.78 * normals[faces] + 0.22 * tri_n
     packed = np.concatenate([tri_v, tri_n, tri_uv], axis=2).reshape(-1, 8).astype(np.float32)
     return packed
-
-
-def _build_procedural_boss_mesh(kind: str) -> trimesh.Trimesh:
-    """Construct a real 3D Gothic boss sculpture for bosses without a .glb yet."""
-    parts: list[trimesh.Trimesh] = []
-    if kind == "eclipse_warden":
-        # Towering armored torso, spiked crown-helm, bolted 3D solar halo, and greatsword
-        torso = trimesh.creation.cylinder(radius=0.34, height=1.25, sections=12)
-        torso.apply_transform(trimesh.transformations.rotation_matrix(-math.pi * 0.5, [1, 0, 0]))
-        torso.apply_translation([0, 0.625, 0])
-        parts.append(torso)
-        head = trimesh.creation.icosphere(subdivisions=2, radius=0.22)
-        head.apply_translation([0, 1.40, 0])
-        parts.append(head)
-        # Solar Monstrance 3D halo ring + spikes behind shoulders
-        halo = trimesh.creation.annulus(r_min=0.42, r_max=0.52, height=0.06, sections=20)
-        halo.apply_translation([0, 1.32, -0.24])
-        parts.append(halo)
-        for i in range(12):
-            ang = i * (math.tau / 12.0)
-            spike = trimesh.creation.cone(radius=0.05, height=0.32, sections=6)
-            spike.apply_transform(trimesh.transformations.rotation_matrix(-math.pi * 0.5, [1, 0, 0]))
-            spike.apply_transform(trimesh.transformations.rotation_matrix(ang - math.pi * 0.5, [0, 0, 1]))
-            spike.apply_translation([math.cos(ang) * 0.50, 1.32 + math.sin(ang) * 0.50, -0.24])
-            parts.append(spike)
-        # Pauldrons & Greatsword
-        for s in (-1, 1):
-            p = trimesh.creation.icosphere(subdivisions=2, radius=0.20)
-            p.apply_translation([s * 0.42, 1.05, 0.0])
-            parts.append(p)
-        sword = trimesh.creation.box(extents=[0.10, 1.45, 0.04])
-        sword.apply_translation([0.55, 0.95, 0.25])
-        parts.append(sword)
-    else:
-        # Hollow Engraver: hunched cathedral monolith, horned crown, 4 crossed burin-blades
-        robe = trimesh.creation.cone(radius=0.52, height=1.55, sections=14)
-        robe.apply_transform(trimesh.transformations.rotation_matrix(-math.pi * 0.5, [1, 0, 0]))
-        parts.append(robe)
-        cowl = trimesh.creation.icosphere(subdivisions=2, radius=0.24)
-        cowl.apply_translation([0, 1.38, 0.06])
-        parts.append(cowl)
-        for i in range(5):
-            a = -0.7 + i * 0.35
-            sp = trimesh.creation.cone(radius=0.04, height=0.28, sections=6)
-            sp.apply_transform(trimesh.transformations.rotation_matrix(-math.pi * 0.5, [1, 0, 0]))
-            sp.apply_translation([math.sin(a) * 0.18, 1.56, math.cos(a) * 0.14])
-            parts.append(sp)
-        for s in (-1, 1):
-            for dy in (0.65, 1.02):
-                blade = trimesh.creation.box(extents=[0.08, 0.95, 0.04])
-                blade.apply_transform(trimesh.transformations.rotation_matrix(s * 0.55, [0, 0, 1]))
-                blade.apply_translation([s * 0.56, dy, 0.22])
-                parts.append(blade)
-    return trimesh.util.concatenate(parts)
 
 
 class ModernGL3DRenderer:
@@ -468,7 +435,9 @@ class ModernGL3DRenderer:
         for kind in ("censer_knight", "gargoyle", "ink_wraith", "eclipse_warden", "hollow_engraver"):
             glb = _MODELS_DIR / f"{kind}.glb"
             mesh: Optional[trimesh.Trimesh] = None
-            if glb.is_file():
+            if kind in KINDS:
+                mesh = effigy(kind)
+            elif glb.is_file():
                 try:
                     loaded = trimesh.load(str(glb), force="mesh")
                     if isinstance(loaded, trimesh.Scene):
@@ -477,7 +446,7 @@ class ModernGL3DRenderer:
                 except Exception:
                     mesh = None
             if mesh is None:
-                mesh = _build_procedural_boss_mesh(kind)
+                mesh = effigy("eclipse_warden" if kind == "censer_knight" else "ink_wraith")
             self._enemy_vaos[kind] = self._make_vao(_trimesh_to_vbo_data(mesh, max_faces=14000))
 
     def _build_pedestal_mesh(self) -> trimesh.Trimesh:
@@ -517,7 +486,7 @@ class ModernGL3DRenderer:
                 if cid <= 0:
                     continue
                 tid = cid if cid in (1, 2, 3, 4, 5, 6) else 1
-                v_rep = 1.0 if tid in (5, 6) else 1.25
+                v_rep = 1.0
                 # North (-Z), South (+Z), West (-X), East (+X)
                 if gy > 0 and grid[gy - 1, gx] == 0:
                     add_quad(tid, (gx + 1, 0, gy), (gx, 0, gy), (gx, wall_h, gy), (gx + 1, wall_h, gy), (0, 0, -1), 1.0, v_rep)
@@ -661,20 +630,16 @@ class ModernGL3DRenderer:
                     px_p = e.x + math.cos(ang) * orb_r
                     py_p = e.y + math.sin(ang) * orb_r
                     pz_p = max(0.0, e.z) + 0.95 + math.sin(time_s * 3.0 + pi) * 0.22
-                    pm = _model_mat(px_p, pz_p, py_p, yaw=-ang, sx=0.55, sy=0.55, sz=0.55)
-                    col_p = (0.75, 0.22, 0.28) if e.is_boss else (0.72, 0.80, 0.88)
+                    pm = _model_mat(px_p, pz_p, py_p, yaw=-ang, sx=0.18, sy=0.26, sz=0.18)
+                    col_p = (0.62, 0.17, 0.26) if e.is_boss else (0.32, 0.49, 0.65)
                     self._draw_vao(self._plate_vao, pm, col_p, emissive=(col_p[0] * 0.6, col_p[1] * 0.4, col_p[2] * 0.5), hatch=0.5)
-            elif e.kind == "eclipse_warden":
-                # Colossal rotating Golden Solar Monstrance Halo behind the boss!
-                hm = _model_mat(e.x, max(0.0, e.z) + 1.35, e.y, yaw=yaw_e + math.sin(time_s * 1.5) * 0.25, sx=1.45, sy=1.45, sz=1.45)
-                self._draw_vao(self._halo_vao, hm, (0.96, 0.76, 0.28), emissive=(0.90, 0.62, 0.14), hatch=0.35)
 
         # 3. Render 3D Textured Marble Pedestals & Distinct Sculpted 3D Artifacts
         for ped in getattr(world, "pedestals", []):
             if ped.collected:
                 continue
             self._draw_vao(self._pedestal_vao, _model_mat(ped.x, 0.0, ped.y, sx=0.85, sy=0.85, sz=0.85), (0.88, 0.85, 0.82), use_tex=2, tex_id=15, hatch=0.55)
-            rc = tuple(c / 255.0 for c in ped.relic.color)
+            rc = tuple(c / 255.0 for c in TIERS[RELIC_TIERS[ped.relic.id]])
             art_key = RELIC_MODEL_MAP.get(ped.relic.id, "orb")
             art_vao = self._artifact_vaos.get(art_key, self._artifact_vaos["orb"])
             sc = 0.85 if art_key in ("trident", "wand") else 0.68
@@ -685,7 +650,7 @@ class ModernGL3DRenderer:
         for t in world.tomes:
             if t.collected:
                 continue
-            tc = (0.95, 0.76, 0.30) if t.quest_item else (0.78, 0.88, 0.94)
+            tc = (0.95, 0.76, 0.30) if t.quest_item else tuple(c/255 for c in TIERS[PAGES[t.spell_id][0]])
             tm = _model_mat(t.x, 0.85, t.y, yaw=time_s * 1.3, sx=0.72, sy=0.72, sz=0.72)
             self._draw_vao(self._tome_vao, tm, tc, use_tex=2, tex_id=15, emissive=(tc[0] * 0.45, tc[1] * 0.45, tc[2] * 0.45), anim_mode=6, anim_time=time_s, hatch=0.45)
 
@@ -750,6 +715,13 @@ class ModernGL3DRenderer:
     ) -> None:
         w, h = self.width, self.height
 
+        def project(x, y):
+            clip = self._last_vp @ np.array([x, .93, y, 1])
+            if clip[3] > .15:
+                return w*.5*(1+clip[0]/clip[3]), h*.5*(1-clip[1]/clip[3])
+        if world.arcs:
+            draw_arcs(surface, world.arcs, project)
+
         # Additive Screen-Space Multicolor Bloom Halos projected onto 3D Spell Projectiles!
         if self._last_vp is not None and world.projectiles:
             vp = self._last_vp
@@ -781,8 +753,12 @@ class ModernGL3DRenderer:
         if world.active_monstrosity is not None:
             lev_spr = self.atlas.get_sprite("spell_leviathan", 1)
             if lev_spr is not None:
-                rot = pygame.transform.rotozoom(lev_spr, math.sin(time_s * 2.5) * 3.0, 0.75)
-                surface.blit(rot, rot.get_rect(center=(w // 2, int(h * 0.44))))
+                maw = world.active_monstrosity
+                center = project(maw["x"], maw["y"])
+                if center is not None:
+                    size = .26 + .2*(1 - maw["timer"]/2.5)
+                    rot = pygame.transform.rotozoom(lev_spr, math.sin(time_s * 2.5) * 3.0, size)
+                    surface.blit(rot, rot.get_rect(center=center))
 
         for beam in getattr(world, "active_beams", []):
             p = beam.remaining / max(0.01, beam.max_life)

@@ -44,93 +44,71 @@ def _to_rgb_bytes(arr: np.ndarray) -> bytes:
     return np.clip(arr * 255.0, 0, 255).astype(np.uint8).tobytes()
 
 
+def _relief(rgb, height):
+    # Raking light from upper left, with a restrained shadow at the cut.
+    relief = (np.roll(height, 1, axis=0) - np.roll(height, -1, axis=0)
+              + np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1))
+    return _to_rgb_bytes(rgb + np.clip(relief, -.16, .16)[..., None])
+
+
 def make_floor_flagstone_tex(size: int = 256) -> bytes:
-    """Carved Gothic obsidian & parchment marble flagstones with gilded filigree grout."""
-    yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / size
-    n = _fbm(size, seed=11)
-    tile = 4.0
-    ux = (xx * tile) % 1.0
-    uy = (yy * tile) % 1.0
-    tx = np.floor(xx * tile).astype(np.int32)
-    ty = np.floor(yy * tile).astype(np.int32)
-    checker = ((tx + ty) & 1).astype(np.float32)
-
-    grout = (ux < 0.055) | (ux > 0.945) | (uy < 0.055) | (uy > 0.945)
-    inlay = ((np.abs(ux - 0.5) > 0.36) & (np.abs(ux - 0.5) < 0.40) & (np.abs(uy - 0.5) < 0.40)) | (
-        (np.abs(uy - 0.5) > 0.36) & (np.abs(uy - 0.5) < 0.40) & (np.abs(ux - 0.5) < 0.40)
-    )
-
-    base = np.where(checker > 0.5, 0.34, 0.21) + (n - 0.5) * 0.16
-    r = base * 1.04
-    g = base * 0.98
-    b = base * 0.90
-
-    # Gold-bronze hairline inlay
-    r = np.where(inlay, 0.62 + n * 0.15, r)
-    g = np.where(inlay, 0.48 + n * 0.12, g)
-    b = np.where(inlay, 0.22, b)
-
-    # Dark recessed mortar
-    r = np.where(grout, 0.08, r)
-    g = np.where(grout, 0.07, g)
-    b = np.where(grout, 0.09, b)
-
-    return _to_rgb_bytes(np.stack([r, g, b], axis=2))
+    """Blue-black marble, pale veins, brass compass inlaid at slab junctions."""
+    y, x = np.mgrid[:size, :size] / size
+    n = _fbm(size, 11)
+    grain = _fbm(size, 63)
+    u, v = (x*2) % 1, (y*2) % 1
+    edge = np.minimum.reduce([u, v, 1-u, 1-v])
+    seam = np.clip((edge-.009)*76 + .8*(n-.5), 0, 1)
+    vein = np.exp(-60*np.abs(grain + n*.32 - .58))
+    lum = .19 + n*.19 + vein*.085 + .035*((x>.5)^(y>.5))
+    stone = lum[...,None]*[.81,.92,1.06]
+    dx, dy = np.abs(x-.5), np.abs(y-.5)
+    r = np.hypot(dx,dy)
+    star = np.maximum(dx,dy)+3*np.minimum(dx,dy)
+    inlay = (np.abs(star-.19)<.009) | (np.abs(r-.115)<.004) | (r<.027)
+    rgb = stone*(.32+.68*seam[...,None])
+    rgb[inlay] = (n[inlay,None]*.4+.59)*[.81,.61,.31]
+    return _relief(rgb, seam*.099+grain*.14+inlay*.06)
 
 
 def make_ashlar_wall_tex(size: int = 256) -> bytes:
-    """Chiseled Gothic cathedral ashlar stone courses with carved relief arch & warm soot."""
-    yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / size
-    n = _fbm(size, seed=23)
-    rows = 8.0
-    row_i = np.floor(yy * rows).astype(np.int32)
-    offset = (row_i & 1).astype(np.float32) * 0.5
-    ux = (xx * 4.0 + offset) % 1.0
-    uy = (yy * rows) % 1.0
-
-    mortar = (ux < 0.045) | (uy < 0.07)
-    bevel = ((ux > 0.045) & (ux < 0.09)) | ((uy > 0.07) & (uy < 0.13))
-    block_var = _hash2(np.floor(xx * 4.0 + offset).astype(np.int32), row_i, 7) * 0.14
-
-    # Pointed Gothic blind arch relief carved into the wall
-    ax = (xx - 0.5) * 2.0
-    arch_dist = np.sqrt((np.abs(ax) + 0.35) ** 2 + (yy - 0.42) ** 2)
-    arch_groove = (np.abs(arch_dist - 0.82) < 0.035) & (yy > 0.32)
-
-    lum = 0.30 + block_var + (n - 0.5) * 0.18 + np.where(bevel, 0.08, 0.0)
-    # Bottom damp soot darkening
-    lum *= 0.72 + 0.38 * np.clip(yy * 1.4, 0.0, 1.0)
-    r = lum * 1.05
-    g = lum * 0.99
-    b = lum * 0.92
-
-    # Warm gilded trim band near top frieze
-    frieze = (yy > 0.84) & (yy < 0.90)
-    r = np.where(frieze, 0.66 * (0.8 + 0.3 * n), r)
-    g = np.where(frieze, 0.50 * (0.8 + 0.3 * n), g)
-    b = np.where(frieze, 0.24 * (0.8 + 0.3 * n), b)
-
-    r = np.where(mortar | arch_groove, 0.07, r)
-    g = np.where(mortar | arch_groove, 0.065, g)
-    b = np.where(mortar | arch_groove, 0.08, b)
-    return _to_rgb_bytes(np.stack([r, g, b], axis=2))
+    """Recessed lancet and quatrefoil carved into staggered limestone."""
+    y, x = np.mgrid[:size, :size] / size
+    n = _fbm(size, 23)
+    row = np.floor(y*12)
+    u = (x*2 + .5*(row%2))%1
+    v = y*12%1
+    joint = np.minimum(np.minimum(u,1-u), np.minimum(v,1-v)*.57)
+    block = np.clip((joint-.008+(n-.45)*.018)*63, 0, 1)
+    shade = _hash2(np.floor(x*2+.5*(row%2)),row,7)
+    dx = np.abs(x-.5)
+    arch = np.hypot(dx+.31, np.maximum(y-.52,0)*2.2)-.63
+    dist = np.maximum(arch, (.12-y)*2)
+    # Clover relief in the spandrel
+    dy = np.abs(y-.581)*3.6
+    leaf = np.hypot(np.maximum(dx,dy)-.082, np.minimum(dx,dy))-.083
+    frame = (np.abs(dist)<.024) | (np.abs(dist-.084)<.017) | (np.abs(leaf)<.012)
+    depth = .09*block + .09*(dist>0) + .08*frame + .06*n
+    lum = (.20+.135*n+.067*shade)*(.52+.48*block)*(.74+.26*(dist>0))
+    lum *= .64+.36*np.clip(y*5,0,1)
+    stone = lum[...,None]*[.99,.975,1.05]
+    stone[frame] = (.33+.22*n[frame,None])*[1,.89,.72]
+    return _relief(stone,depth)
 
 
 def make_pillar_tex(size: int = 256) -> bytes:
-    """Fluted cathedral marble column with ornate gilded capital & plinth bands."""
-    yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / size
-    n = _fbm(size, seed=31)
-    flute = 0.5 + 0.5 * np.sin(xx * math.tau * 8.0)
-    lum = 0.26 + flute * 0.24 + (n - 0.5) * 0.12
-    r, g, b = lum * 1.02, lum * 0.98, lum * 0.94
-
-    # Ornate gilded brass capital & base rings
-    gold_band = ((yy > 0.82) & (yy < 0.93)) | ((yy > 0.06) & (yy < 0.14))
-    ring_pat = 0.75 + 0.25 * np.sin(xx * math.tau * 16.0)
-    r = np.where(gold_band, 0.78 * ring_pat, r)
-    g = np.where(gold_band, 0.58 * ring_pat, g)
-    b = np.where(gold_band, 0.22 * ring_pat, b)
-    return _to_rgb_bytes(np.stack([r, g, b], axis=2))
+    """Clustered basalt shafts with braided gold collars."""
+    y, x = np.mgrid[:size, :size]/size
+    n = _fbm(size,31)
+    flute = np.sqrt(np.maximum(0,1-((x*5%1)*2-1)**2))
+    stone = (.115+.154*flute+.132*n)[...,None]*[.85,.93,1.05]
+    t = np.minimum(y,1-y)
+    collar = (t>.075)&(t<.155)
+    braid = np.abs(np.abs(t-.115)-.024*np.cos(math.tau*x*4))
+    trim = (np.abs(t-.072)<.006)|(np.abs(t-.157)<.006)|(collar&(braid<.006))
+    stone[collar] *= .58
+    stone[trim] = (.56+.39*n[trim,None])*[.94,.69,.32]
+    return _relief(stone, .14*flute+trim*.08+collar*.12)
 
 
 def make_ossuary_tex(size: int = 256) -> bytes:
@@ -293,8 +271,8 @@ def make_vaulted_ceiling_tex(size: int = 256) -> bytes:
 def make_mob_armor_tex(kind: str, size: int = 256) -> bytes:
     """Rich surface texture mapped via seam-free triplanar shading onto 3D mob/boss meshes."""
     yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / size
-    n = _fbm(size, seed=hash(kind) & 0xFFFF)
-    n2 = _fbm(size, seed=(hash(kind) + 37) & 0xFFFF)
+    n = _fbm(size, seed=sum(map(ord, kind)) & 0xFFFF)
+    n2 = _fbm(size, seed=(sum(map(ord, kind)) + 37) & 0xFFFF)
 
     if kind == "censer_knight":
         # Hammered blackened iron plate + brass filigree trim & rivets

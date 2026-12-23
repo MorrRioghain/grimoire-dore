@@ -8,6 +8,9 @@ from typing import Any
 import numpy as np
 import pygame
 
+from src.fps import textures
+from src.fps.arc_fx import draw_arcs
+from src.fps.folio import PAGES, RELIC_TIERS, TIERS
 from src.config import PALETTE
 from src.contracts import EnchantmentType, SpellId, WeaponType
 from src.engine.art_loader import DoreArtAtlas
@@ -57,8 +60,8 @@ class FPSRenderer:
         # Load 128x128 high-res NumPy wall, floor & vaulted ceiling textures
         self._tex_size = 128
         self._wall_textures: dict[int, np.ndarray] = self._build_wall_textures()
-        self._floor_tex: np.ndarray = self._wall_textures[1]
-        self._ceiling_tex: np.ndarray = (self._wall_textures[2].astype(np.float32) * 0.55).astype(np.uint8)
+        self._floor_tex: np.ndarray = self._wall_textures[0]
+        self._ceiling_tex: np.ndarray = self._wall_textures[9]
         self._sky_strips: dict[str, np.ndarray] = {}
         self._sky_strip: np.ndarray = self._get_sky_strip("nave_of_ash")
         self._vfx_sprites: dict[str, pygame.Surface] = self._load_vfx_sprites()
@@ -120,28 +123,14 @@ class FPSRenderer:
                     pass
         return out
 
-    def _surf_to_tex(self, surf: pygame.Surface | None, fallback_col: tuple[int, int, int]) -> np.ndarray:
-        ts = self._tex_size
-        if surf is None:
-            arr = np.zeros((ts, ts, 3), dtype=np.uint8)
-            arr[:, :] = fallback_col
-            for y in range(0, ts, 8):
-                arr[:, y] = (18, 16, 20)
-            return arr
-        rgb_surf = pygame.Surface((surf.get_width(), surf.get_height()))
-        rgb_surf.fill(PALETTE["ink_deep"])
-        rgb_surf.blit(surf, (0, 0))
-        scaled = pygame.transform.smoothscale(rgb_surf, (ts, ts))
-        return pygame.surfarray.array3d(scaled).astype(np.uint8)
-
     def _build_wall_textures(self) -> dict[int, np.ndarray]:
-        return {
-            1: self._surf_to_tex(self.atlas.tile_stone, PALETTE["charcoal"]),
-            2: self._surf_to_tex(self.atlas.tile_pillar, PALETTE["stone_mid"]),
-            3: self._surf_to_tex(self.atlas.get_prop("ossuary_alcove"), PALETTE["slate_etch"]),
-            4: self._surf_to_tex(self.atlas.get_prop("bookshelf"), (48, 36, 32)),
-            5: self._surf_to_tex(self.atlas.get_prop("iron_gate"), PALETTE["ink_deep"]),
-        }
+        makers = {0: textures.make_floor_flagstone_tex, 1: textures.make_ashlar_wall_tex,
+                  2: textures.make_pillar_tex, 3: textures.make_ossuary_tex,
+                  4: textures.make_bookshelf_tex, 5: textures.make_stained_glass_tex,
+                  6: textures.make_boss_altar_wall_tex, 9: textures.make_vaulted_ceiling_tex}
+        n = self._tex_size
+        return {k: np.frombuffer(make(n), np.uint8).reshape(n,n,3)[::-1].transpose(1,0,2)
+                for k, make in makers.items()}
 
     def _get_sky_strip(self, zone_id: str) -> np.ndarray:
         if zone_id in self._sky_strips:
@@ -329,6 +318,14 @@ class FPSRenderer:
 
         # 4. Z-Buffered 3D Billboards (Enemies, Bosses, Tomes, Candelabras, Projectiles)
         self._draw_billboards(surface, world, px, py, pz, dir_x, dir_y, plane_x, plane_y, horizon, time_s)
+
+        def project(x, y):
+            point = self._project_point(x, y, px, py, dir_x, dir_y, plane_x, plane_y)
+            if point:
+                tx, ty = point
+                return self.width*.5*(1+tx/ty), horizon*self.height/self.rh + (pz*140-26)/ty
+        if world.arcs:
+            draw_arcs(surface, world.arcs, project)
 
         # 5. Screen-space Spell Burst VFX + Active Skin Ambient Effect Particles
         self._draw_screen_spell_vfx(surface, world, custom, time_s)
@@ -642,6 +639,8 @@ class FPSRenderer:
                     sc = sz / max(1, wtome.get_width())
                     tw = max(16, int(wtome.get_width() * sc))
                     th = max(12, int(wtome.get_height() * sc))
+                    if obj.spell_id:
+                        pygame.draw.circle(surface, TIERS[PAGES[obj.spell_id][0]], (screen_x,cy), sz//2, 2)
                     # Subtle arcane aura behind the real engraved tome
                     aura_key = "ember" if obj.quest_item else "quill"
                     aura = self._vfx_sprites.get(aura_key)
@@ -671,6 +670,7 @@ class FPSRenderer:
                 if aura is not None:
                     ar = pygame.transform.rotozoom(aura, time_s * 70.0, (item_sz * 1.15) / max(1, aura.get_width()))
                     surface.blit(ar, ar.get_rect(center=(screen_x, ry)), special_flags=pygame.BLEND_RGB_ADD)
+                pygame.draw.circle(surface, TIERS[RELIC_TIERS[obj.relic.id]], (screen_x,ry), item_sz//2, 2)
                 if item_spr is not None:
                     sc_item = pygame.transform.smoothscale(item_spr, (item_sz, item_sz))
                     surface.blit(sc_item, sc_item.get_rect(center=(screen_x, ry)))
