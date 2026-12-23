@@ -276,11 +276,45 @@ class FPSRenderer:
         # 4. Z-Buffered 3D Billboards (Enemies, Bosses, Tomes, Candelabras, Projectiles)
         self._draw_billboards(surface, world, px, py, pz, dir_x, dir_y, plane_x, plane_y, horizon, time_s)
 
-        # 5. Screen-space Spell Burst VFX (Gale Cyclone, Aegis Ward Plates, Cast Eruption)
+        # 5. Screen-space Spell Burst VFX + Active Skin Ambient Effect Particles
         self._draw_screen_spell_vfx(surface, world, custom, time_s)
+        self._draw_skin_ambient_vfx(surface, world, custom, time_s)
 
         # 6. Mage Arena First-Person Dual-Hand Viewmodels (Left Grimoire/Sigil, Right Enchanted Blade)
         self._draw_viewmodels(surface, world, custom, time_s)
+
+    def _draw_skin_ambient_vfx(
+        self,
+        surface: pygame.Surface,
+        world: Any,
+        custom: CharacterCustomization,
+        time_s: float,
+    ) -> None:
+        """Dead Cells-style skin-specific first-person ambient aura, dash flare, and particles."""
+        skin = custom.skin
+        w, h = self.width, self.height
+        col = skin.accent_color
+        # Subtle animated skin particles drifting near screen edges (intensifies during dash/jump)
+        intensity = 14 if (world.dash_timer > 0.0 or world.player_z > 0.05) else 6
+        for i in range(intensity):
+            seed = i * 1.73
+            px = int((math.sin(time_s * 1.3 + seed * 3.1) * 0.48 + 0.5) * w)
+            py = int((h - ((time_s * 75.0 + i * 97.0) % (h * 0.55))) if skin.particle_kind in ("embers", "solar", "runes") else ((time_s * 55.0 + i * 83.0) % h))
+            sz = 4 if world.dash_timer > 0.0 else 3
+            if skin.particle_kind == "feathers":
+                pygame.draw.ellipse(surface, col, (px - 6, py - 2, 12, 4))
+            elif skin.particle_kind == "solar":
+                pygame.draw.line(surface, col, (px - 6, py), (px + 6, py), 1)
+                pygame.draw.line(surface, col, (px, py - 6), (px, py + 6), 1)
+            elif skin.particle_kind == "abyss":
+                pygame.draw.polygon(surface, col, [(px, py - 6), (px + 4, py), (px, py + 6), (px - 4, py)])
+            else:
+                pygame.draw.circle(surface, col, (px, py), sz)
+        # Signature colored edge flash when Glyph-Dashing
+        if world.dash_timer > 0.0:
+            edge = pygame.Surface((w, h), pygame.SRCALPHA)
+            pygame.draw.rect(edge, (*col, 55), (0, 0, w, h), 14)
+            surface.blit(edge, (0, 0))
 
     def _draw_screen_spell_vfx(
         self,

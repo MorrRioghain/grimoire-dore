@@ -201,33 +201,45 @@ class FPSGame:
             for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
                 pygame.draw.line(self.screen, PALETTE["abyss_crimson"], (cx + dx * 5, cy + dy * 5), (cx + dx * 13, cy + dy * 13), 2)
 
-        # Top-Left: Pilgrim status (HP / Ink / Weapon / Enchant / Customize hint)
-        panel = pygame.Rect(18, 18, 280, 108)
+        # Top-Left: Pilgrim status + Dead Cells-style live Skin Portrait Badge
+        panel = pygame.Rect(18, 18, 344, 108)
         pygame.draw.rect(self.screen, (18, 16, 20), panel)
-        pygame.draw.rect(self.screen, PALETTE["parchment"], panel, 2)
-        name_s = self._font_sm.render(f"{self.custom.name}  [{self.custom.hat_label}]", True, PALETTE["solar_gold"])
-        self.screen.blit(name_s, (28, 24))
+        pygame.draw.rect(self.screen, self.custom.skin.accent_color, panel, 2)
+
+        # Mini skin portrait framed on the left of HUD
+        port_r = pygame.Rect(24, 24, 68, 96)
+        pygame.draw.rect(self.screen, (12, 10, 14), port_r)
+        spr = self.atlas.get_sprite(self.custom.skin.sprite_key, 1)
+        if spr is not None:
+            sc = min(62 / max(1, spr.get_width()), 90 / max(1, spr.get_height()))
+            mini = pygame.transform.smoothscale(spr, (max(12, int(spr.get_width() * sc)), max(12, int(spr.get_height() * sc))))
+            self.screen.blit(mini, mini.get_rect(center=port_r.center))
+        pygame.draw.rect(self.screen, self.custom.skin.accent_color, port_r, 1)
+
+        tx = 100
+        name_s = self._font_sm.render(f"{self.custom.name}  [{self.custom.hat_label}]", True, self.custom.skin.accent_color)
+        self.screen.blit(name_s, (tx, 24))
 
         # HP bar
-        hp_r = pygame.Rect(28, 46, 256, 16)
+        hp_r = pygame.Rect(tx, 46, 250, 16)
         pygame.draw.rect(self.screen, PALETTE["ink_void"], hp_r)
-        pygame.draw.rect(self.screen, PALETTE["abyss_crimson"], (28, 46, int(256 * max(0.0, self.world.hp / self.world.max_hp)), 16))
+        pygame.draw.rect(self.screen, PALETTE["abyss_crimson"], (tx, 46, int(250 * max(0.0, self.world.hp / self.world.max_hp)), 16))
         pygame.draw.rect(self.screen, PALETTE["parchment"], hp_r, 1)
-        self.screen.blit(self._font_sm.render(f"HP {int(self.world.hp)}/{int(self.world.max_hp)}", True, PALETTE["vellum"]), (34, 46))
+        self.screen.blit(self._font_sm.render(f"HP {int(self.world.hp)}/{int(self.world.max_hp)}", True, PALETTE["vellum"]), (tx + 6, 46))
 
         # Mana bar
-        mp_r = pygame.Rect(28, 68, 256, 16)
+        mp_r = pygame.Rect(tx, 68, 250, 16)
         pygame.draw.rect(self.screen, PALETTE["ink_void"], mp_r)
-        pygame.draw.rect(self.screen, ink, (28, 68, int(256 * max(0.0, self.world.mana / self.world.max_mana)), 16))
+        pygame.draw.rect(self.screen, ink, (tx, 68, int(250 * max(0.0, self.world.mana / self.world.max_mana)), 16))
         pygame.draw.rect(self.screen, PALETTE["parchment"], mp_r, 1)
-        self.screen.blit(self._font_sm.render(f"INK {int(self.world.mana)}/{int(self.world.max_mana)}", True, PALETTE["ink_void"] if sum(ink) > 450 else PALETTE["vellum"]), (34, 68))
+        self.screen.blit(self._font_sm.render(f"INK {int(self.world.mana)}/{int(self.world.max_mana)}", True, PALETTE["ink_void"] if sum(ink) > 450 else PALETTE["vellum"]), (tx + 6, 68))
 
         loadout = self._font_sm.render(
             f"[Q] {self.world.active_weapon.value.upper()}  |  [E] {self.world.active_enchantment.value.upper()}",
             True,
             PALETTE["parchment"],
         )
-        self.screen.blit(loadout, (28, 92))
+        self.screen.blit(loadout, (tx, 92))
 
         # Top-Right: 3D Arena Minimap
         cell = 8

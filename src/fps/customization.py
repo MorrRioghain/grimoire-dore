@@ -1,4 +1,4 @@
-"""Layered paper-doll character customization (bare base template + robes, armor, hats, cloaks, weapons)."""
+"""Dead Cells-style full character skins with unique animations, particle auras, and effects."""
 
 from __future__ import annotations
 
@@ -6,56 +6,106 @@ from dataclasses import asdict, dataclass
 import json
 import math
 from pathlib import Path
-from typing import Any, Optional
+import random
+from typing import Any
 import pygame
 
 from src.config import PALETTE
 from src.contracts import EnchantmentType, SpellId, WeaponType
 
 
-_DOLL_DIR = Path(__file__).resolve().parents[2] / "assets" / "doll"
+@dataclass(frozen=True)
+class CharacterSkin:
+    id: str
+    name: str
+    title: str
+    sprite_key: str
+    accent_color: tuple[int, int, int]
+    secondary_color: tuple[int, int, int]
+    particle_kind: str  # "ink_ash", "embers", "feathers", "runes", "solar", "abyss"
+    anim_style: str     # "stride", "heavy", "hover", "float", "monolith", "eldritch"
+    effect_desc: str
+    lore: str
 
-# (id, display_label, filename_or_None, sleeve_rgb_override)
-ROBE_ITEMS: list[tuple[str, str, Optional[str], tuple[int, int, int]]] = [
-    ("none", "None (Bare Body)", None, (196, 184, 166)),
-    ("pilgrim_cassock", "Pilgrim Cassock", "robe_pilgrim_cassock.png", (76, 70, 66)),
-    ("inquisitor_trench", "Inquisitor Trench-Coat", "robe_inquisitor_trench.png", (42, 38, 44)),
-    ("ossuary_shroud", "Blood Ossuary Shroud", "robe_ossuary_shroud.png", (112, 28, 38)),
-    ("anchorite_mantle", "Gilded Solar Mantle", "robe_anchorite_mantle.png", (164, 134, 78)),
+
+SKIN_CATALOG: list[CharacterSkin] = [
+    CharacterSkin(
+        id="occult_pilgrim",
+        name="Occult Pilgrim",
+        title="Apprentice of the Pointed Brim",
+        sprite_key="player_mage",
+        accent_color=PALETTE["glyph_silver"],
+        secondary_color=PALETTE["parchment"],
+        particle_kind="ink_ash",
+        anim_style="stride",
+        effect_desc="Silver ink-ash trail & Witch Hat glyph-ring bursts",
+        lore="Shrouded scribe of the Ash Nave wielding forbidden burin-magic.",
+    ),
+    CharacterSkin(
+        id="censer_paladin",
+        name="Censer Paladin",
+        title="Anointed Trench Crusader",
+        sprite_key="censer_knight",
+        accent_color=PALETTE["ember_orange"],
+        secondary_color=PALETTE["solar_gold"],
+        particle_kind="embers",
+        anim_style="heavy",
+        effect_desc="Rising burning thurible embers & fiery heavy dash trails",
+        lore="Barbed-wire penitent sworn to purge heresy with smoke and steel.",
+    ),
+    CharacterSkin(
+        id="iron_cherubim",
+        name="Iron Cherubim",
+        title="Blindfolded Seraph of the Belfry",
+        sprite_key="gargoyle",
+        accent_color=PALETTE["parchment"],
+        secondary_color=PALETTE["slate_etch"],
+        particle_kind="feathers",
+        anim_style="hover",
+        effect_desc="Shedding dark engraved feathers & winged aerial sway",
+        lore="Winged reliquary sentinel cast down from the shattered belltower.",
+    ),
+    CharacterSkin(
+        id="penitent_wraith",
+        name="Penitent Wraith",
+        title="Cage-Bound Scriptorium Phantom",
+        sprite_key="ink_wraith",
+        accent_color=(168, 152, 212),
+        secondary_color=PALETTE["glyph_silver"],
+        particle_kind="runes",
+        anim_style="float",
+        effect_desc="Ethereal levitation & drifting parchment-rune wisps",
+        lore="An iron reliquary cage drifting through ink-drowned archives.",
+    ),
+    CharacterSkin(
+        id="eclipse_warden",
+        name="Eclipse Warden",
+        title="Arch-Inquisitor of the Blinded Sun",
+        sprite_key="eclipse_warden",
+        accent_color=PALETTE["solar_gold"],
+        secondary_color=PALETTE["solar_white"],
+        particle_kind="solar",
+        anim_style="monolith",
+        effect_desc="Radiant solar corona sparks & blinding golden dash flares",
+        lore="Bearer of the bolted monstrance halo, scorched by Sol Invictus.",
+    ),
+    CharacterSkin(
+        id="hollow_engraver",
+        name="Hollow Engraver",
+        title="Abbot of the Deep Plate",
+        sprite_key="hollow_engraver",
+        accent_color=PALETTE["abyss_crimson"],
+        secondary_color=PALETTE["abyss_violet"],
+        particle_kind="abyss",
+        anim_style="eldritch",
+        effect_desc="Abyssal crimson ink-splatter & writhing shadow sparks",
+        lore="Four-armed keeper of the forbidden copperplates of Abyssus.",
+    ),
 ]
 
-ARMOR_ITEMS: list[tuple[str, str, Optional[str]]] = [
-    ("none", "None (Unarmored)", None),
-    ("barbed_pauldrons", "Barbed-Wire Pauldrons", "armor_barbed_pauldrons.png"),
-    ("ribbed_cuirass", "Gothic Ribbed Plate", "armor_ribbed_cuirass.png"),
-    ("reliquary_harness", "Reliquary Cage Harness", "armor_reliquary_harness.png"),
-]
-
-HAT_ITEMS: list[tuple[str, str, Optional[str]]] = [
-    ("none", "None (Bare Head)", None),
-    ("witch_mitre", "Witch-Mitre Brim", "hat_witch_mitre.png"),
-    ("iron_capirote", "Iron Capirote Helm", "hat_iron_capirote.png"),
-    ("thorncrown", "Crown of Iron Nails", "hat_thorncrown.png"),
-    ("solar_monstrance", "Solar Monstrance Mask", "hat_solar_monstrance.png"),
-]
-
-CLOAK_ITEMS: list[tuple[str, str, Optional[str]]] = [
-    ("none", "None", None),
-    ("tattered_cloak", "Frayed Ink Cloak", "back_tattered_cloak.png"),
-    ("seraph_wings", "Iron-Bone Seraph Wings", "back_seraph_wings.png"),
-]
-
-INK_COLORS: list[tuple[str, str, tuple[int, int, int]]] = [
-    ("silver", "Vellum Silver", PALETTE["glyph_silver"]),
-    ("solar", "Solar Gold", PALETTE["solar_gold"]),
-    ("crimson", "Abyss Crimson", PALETTE["abyss_crimson"]),
-    ("ember", "Ember Orange", PALETTE["ember_orange"]),
-    ("violet", "Void Violet", (164, 96, 196)),
-]
-
-START_WEAPONS: list[tuple[str, str, str]] = [
-    (WeaponType.DAGGER.value, "Engraver's Dagger", "weapon_dagger.png"),
-    (WeaponType.GREATSWORD.value, "Cathedral Greatsword", "weapon_greatsword.png"),
+START_WEAPONS: list[tuple[str, str]] = [
+    (WeaponType.DAGGER.value, "Engraver's Dagger"),
+    (WeaponType.GREATSWORD.value, "Cathedral Greatsword"),
 ]
 
 START_ENCHANTS: list[tuple[str, str]] = [
@@ -74,79 +124,30 @@ START_SPELLS: list[tuple[str, str]] = [
 
 @dataclass
 class CharacterCustomization:
-    name: str = "Penitent Scribe"
-    robe_index: int = 2
-    armor_index: int = 1
-    hat_index: int = 1
-    cloak_index: int = 1
+    skin_index: int = 0
     weapon_index: int = 0
     enchant_index: int = 0
-    ink_index: int = 0
     spell_index: int = 0
 
     @property
-    def robe_id(self) -> str:
-        return ROBE_ITEMS[self.robe_index % len(ROBE_ITEMS)][0]
+    def skin(self) -> CharacterSkin:
+        return SKIN_CATALOG[self.skin_index % len(SKIN_CATALOG)]
 
     @property
-    def robe_label(self) -> str:
-        return ROBE_ITEMS[self.robe_index % len(ROBE_ITEMS)][1]
-
-    @property
-    def robe_file(self) -> Optional[str]:
-        return ROBE_ITEMS[self.robe_index % len(ROBE_ITEMS)][2]
-
-    @property
-    def sleeve_color(self) -> tuple[int, int, int]:
-        return ROBE_ITEMS[self.robe_index % len(ROBE_ITEMS)][3]
-
-    @property
-    def armor_id(self) -> str:
-        return ARMOR_ITEMS[self.armor_index % len(ARMOR_ITEMS)][0]
-
-    @property
-    def armor_label(self) -> str:
-        return ARMOR_ITEMS[self.armor_index % len(ARMOR_ITEMS)][1]
-
-    @property
-    def armor_file(self) -> Optional[str]:
-        return ARMOR_ITEMS[self.armor_index % len(ARMOR_ITEMS)][2]
-
-    @property
-    def has_armor(self) -> bool:
-        return self.armor_id != "none"
-
-    @property
-    def hat_id(self) -> str:
-        return HAT_ITEMS[self.hat_index % len(HAT_ITEMS)][0]
+    def name(self) -> str:
+        return self.skin.name
 
     @property
     def hat_label(self) -> str:
-        return HAT_ITEMS[self.hat_index % len(HAT_ITEMS)][1]
-
-    @property
-    def hat_file(self) -> Optional[str]:
-        return HAT_ITEMS[self.hat_index % len(HAT_ITEMS)][2]
-
-    @property
-    def cloak_id(self) -> str:
-        return CLOAK_ITEMS[self.cloak_index % len(CLOAK_ITEMS)][0]
-
-    @property
-    def cloak_label(self) -> str:
-        return CLOAK_ITEMS[self.cloak_index % len(CLOAK_ITEMS)][1]
-
-    @property
-    def cloak_file(self) -> Optional[str]:
-        return CLOAK_ITEMS[self.cloak_index % len(CLOAK_ITEMS)][2]
-
-    @property
-    def ink_label(self) -> str:
-        return INK_COLORS[self.ink_index % len(INK_COLORS)][1]
+        return self.skin.title
 
     @property
     def ink_color(self) -> tuple[int, int, int]:
-        return INK_COLORS[self.ink_index % len(INK_COLORS)][2]
+        return self.skin.accent_color
+
+    @property
+    def sleeve_color(self) -> tuple[int, int, int]:
+        return PALETTE["charcoal"]
 
     @property
     def weapon_type(self) -> WeaponType:
@@ -155,10 +156,6 @@ class CharacterCustomization:
     @property
     def weapon_label(self) -> str:
         return START_WEAPONS[self.weapon_index % len(START_WEAPONS)][1]
-
-    @property
-    def weapon_file(self) -> str:
-        return START_WEAPONS[self.weapon_index % len(START_WEAPONS)][2]
 
     @property
     def enchantment_type(self) -> EnchantmentType:
@@ -176,22 +173,11 @@ class CharacterCustomization:
     def spell_label(self) -> str:
         return START_SPELLS[self.spell_index % len(START_SPELLS)][1]
 
-    def strip_all(self) -> None:
-        """Remove all clothing, armor, hat, and cloak to show the bare base character template."""
-        self.robe_index = 0
-        self.armor_index = 0
-        self.hat_index = 0
-        self.cloak_index = 0
-
     def cycle(self, field_name: str, delta: int = 1) -> None:
         limits = {
-            "robe_index": len(ROBE_ITEMS),
-            "armor_index": len(ARMOR_ITEMS),
-            "hat_index": len(HAT_ITEMS),
-            "cloak_index": len(CLOAK_ITEMS),
+            "skin_index": len(SKIN_CATALOG),
             "weapon_index": len(START_WEAPONS),
             "enchant_index": len(START_ENCHANTS),
-            "ink_index": len(INK_COLORS),
             "spell_index": len(START_SPELLS),
         }
         if field_name in limits:
@@ -216,122 +202,126 @@ class CharacterCustomization:
             return cls()
 
 
-class PaperDollRenderer:
-    """Composites base anatomical template + layered robes, armor, hats, cloaks, and weapons."""
-
-    def __init__(self, doll_dir: Path | None = None) -> None:
-        self.doll_dir = doll_dir or _DOLL_DIR
-        self._cache: dict[str, pygame.Surface] = {}
-
-    def _load(self, filename: str) -> Optional[pygame.Surface]:
-        if filename in self._cache:
-            return self._cache[filename]
-        p = self.doll_dir / filename
-        if not p.is_file():
-            return None
-        try:
-            img = pygame.image.load(str(p))
-            if pygame.display.get_surface() is not None:
-                img = img.convert_alpha()
-            self._cache[filename] = img
-            return img
-        except (pygame.error, OSError):
-            return None
-
-    def render_character(self, custom: CharacterCustomization) -> pygame.Surface:
-        """Composite all equipped layers in exact z-order onto a 320x440 RGBA canvas."""
-        canvas = pygame.Surface((320, 440), pygame.SRCALPHA)
-        layers: list[Optional[str]] = [
-            custom.cloak_file,     # 0. Back cloak / seraph wings
-            "base_body.png",       # 1. Undressed anatomical base character template
-            custom.robe_file,      # 2. Robe / vestments
-            custom.armor_file,     # 3. Trench Crusade iron armor
-            custom.hat_file,       # 4. Hat / helm
-            custom.weapon_file,    # 5. Held weapon
-        ]
-        for fname in layers:
-            if not fname:
-                continue
-            surf = self._load(fname)
-            if surf is not None:
-                canvas.blit(surf, (0, 0))
-        return canvas
-
-
 class CustomizationUI:
-    """Interactive Gustave Dore paper-doll character customization screen."""
+    """Dead Cells-inspired Outfit & Skin Selector with live animated skin auras and effects."""
 
     ROWS: list[tuple[str, str]] = [
-        ("robe_index", "Robes / Tunic"),
-        ("armor_index", "Iron Armor"),
-        ("hat_index", "Hat / Helm"),
-        ("cloak_index", "Back / Cloak"),
+        ("skin_index", "Character Skin"),
         ("weapon_index", "Relic Blade"),
         ("enchant_index", "Enchantment"),
-        ("ink_index", "Sigil Ink"),
         ("spell_index", "Starting Spell"),
     ]
 
     def __init__(self) -> None:
         self.selected_row: int = 0
-        self.doll = PaperDollRenderer()
         self._font_title: pygame.font.Font | None = None
+        self._font_lg: pygame.font.Font | None = None
         self._font_med: pygame.font.Font | None = None
         self._font_small: pygame.font.Font | None = None
+        self._particles: list[dict[str, float]] = []
+        self._rng = random.Random(77)
 
     def _ensure_fonts(self) -> None:
         if self._font_title is None:
             pygame.font.init()
-            self._font_title = pygame.font.SysFont("georgia", 36, bold=True)
+            self._font_title = pygame.font.SysFont("georgia", 38, bold=True)
+            self._font_lg = pygame.font.SysFont("georgia", 26, bold=True)
             self._font_med = pygame.font.SysFont("georgia", 20, bold=True)
             self._font_small = pygame.font.SysFont("georgia", 15)
 
     def handle_key(self, key: int, custom: CharacterCustomization) -> str:
-        if key == pygame.K_x:
-            custom.strip_all()
-            return ""
         if key in (pygame.K_UP, pygame.K_w):
             self.selected_row = (self.selected_row - 1) % (len(self.ROWS) + 1)
         elif key in (pygame.K_DOWN, pygame.K_s):
             self.selected_row = (self.selected_row + 1) % (len(self.ROWS) + 1)
         elif key in (pygame.K_LEFT, pygame.K_a) and self.selected_row < len(self.ROWS):
             custom.cycle(self.ROWS[self.selected_row][0], -1)
+            self._particles.clear()
         elif key in (pygame.K_RIGHT, pygame.K_d) and self.selected_row < len(self.ROWS):
             custom.cycle(self.ROWS[self.selected_row][0], 1)
+            self._particles.clear()
         elif key in (pygame.K_RETURN, pygame.K_SPACE):
             if self.selected_row == len(self.ROWS):
                 return "enter_arena"
             custom.cycle(self.ROWS[self.selected_row][0], 1)
+            self._particles.clear()
         elif key == pygame.K_ESCAPE:
             return "back"
         return ""
 
     def handle_click(self, pos: tuple[int, int], surface_size: tuple[int, int], custom: CharacterCustomization) -> str:
         w, h = surface_size
-        panel_x = int(w * 0.48)
+        panel_x = int(w * 0.49)
         panel_w = int(w * 0.45)
-        start_y = 148
-        row_h = 46
+        start_y = 228
+        row_h = 60
         mx, my = pos
-
-        # Strip All button under preview pedestal
-        strip_btn = pygame.Rect(int(w * 0.11), h - 102, int(w * 0.28), 38)
-        if strip_btn.collidepoint(mx, my):
-            custom.strip_all()
-            return ""
-
         for idx, (field_name, _) in enumerate(self.ROWS):
-            r = pygame.Rect(panel_x, start_y + idx * row_h, panel_w, row_h - 6)
+            r = pygame.Rect(panel_x, start_y + idx * row_h, panel_w, row_h - 10)
             if r.collidepoint(mx, my):
                 self.selected_row = idx
                 delta = -1 if mx < r.centerx else 1
                 custom.cycle(field_name, delta)
+                self._particles.clear()
                 return ""
-        btn = pygame.Rect(panel_x, start_y + len(self.ROWS) * row_h + 14, panel_w, 52)
+        btn = pygame.Rect(panel_x, start_y + len(self.ROWS) * row_h + 22, panel_w, 58)
         if btn.collidepoint(mx, my):
             self.selected_row = len(self.ROWS)
             return "enter_arena"
         return ""
+
+    def _update_and_draw_skin_aura(
+        self,
+        surface: pygame.Surface,
+        skin: CharacterSkin,
+        cx: int,
+        cy: int,
+        time_s: float,
+    ) -> None:
+        # Spawn skin-specific Dead Cells style ambient particles
+        while len(self._particles) < 26:
+            ang = self._rng.uniform(0, math.tau)
+            rad = self._rng.uniform(30, 130)
+            vy = -self._rng.uniform(22, 65) if skin.particle_kind in ("embers", "solar", "runes") else self._rng.uniform(12, 42)
+            vx = self._rng.uniform(-24, 24)
+            self._particles.append({
+                "x": cx + math.cos(ang) * rad,
+                "y": cy + math.sin(ang) * rad * 0.9,
+                "vx": vx,
+                "vy": vy,
+                "life": self._rng.uniform(0.4, 1.4),
+                "max_life": 1.4,
+                "size": self._rng.uniform(2.5, 6.5),
+            })
+
+        dt = 1.0 / 60.0
+        alive: list[dict[str, float]] = []
+        for p in self._particles:
+            p["life"] -= dt
+            if p["life"] <= 0.0:
+                continue
+            p["x"] += p["vx"] * dt + math.sin(time_s * 3.0 + p["y"] * 0.05) * 0.4
+            p["y"] += p["vy"] * dt
+            alive.append(p)
+
+            frac = max(0.0, min(1.0, p["life"] / p["max_life"]))
+            px, py = int(p["x"]), int(p["y"])
+            sz = max(2, int(p["size"] * frac))
+            col = skin.accent_color if frac > 0.45 else skin.secondary_color
+
+            if skin.particle_kind == "feathers":
+                pygame.draw.ellipse(surface, col, (px - sz * 2, py - sz // 2, sz * 4, max(2, sz)))
+            elif skin.particle_kind == "runes":
+                pygame.draw.rect(surface, col, (px - sz, py - sz, sz * 2, sz * 2), 1)
+            elif skin.particle_kind == "solar":
+                pygame.draw.line(surface, col, (px - sz * 2, py), (px + sz * 2, py), 1)
+                pygame.draw.line(surface, col, (px, py - sz * 2), (px, py + sz * 2), 1)
+                pygame.draw.circle(surface, PALETTE["solar_white"], (px, py), max(1, sz // 2))
+            elif skin.particle_kind == "abyss":
+                pygame.draw.polygon(surface, col, [(px, py - sz * 2), (px + sz, py), (px, py + sz * 2), (px - sz, py)])
+            else:
+                pygame.draw.circle(surface, col, (px, py), sz)
+        self._particles = alive
 
     def draw(
         self,
@@ -342,84 +332,119 @@ class CustomizationUI:
     ) -> None:
         self._ensure_fonts()
         w, h = surface.get_size()
+        skin = custom.skin
 
+        # Backdrop: Gustave Dore Gothic cathedral engraving plate
         plate = atlas.get_zone_plate("nave_of_ash") if atlas is not None else None
         if plate is not None:
             surface.blit(pygame.transform.smoothscale(plate, (w, h)), (0, 0))
             veil = pygame.Surface((w, h), pygame.SRCALPHA)
-            veil.fill((*PALETTE["ink_void"], 180))
+            veil.fill((*PALETTE["ink_void"], 178))
             surface.blit(veil, (0, 0))
         else:
             surface.fill(PALETTE["ink_void"])
 
-        assert self._font_title and self._font_med and self._font_small
-        title = self._font_title.render("ATELIER OF THE PILGRIM — PAPER DOLL", True, PALETTE["parchment"])
+        assert self._font_title and self._font_lg and self._font_med and self._font_small
+        title = self._font_title.render("WARDROBE OF THE CATHEDRAL", True, PALETTE["parchment"])
         sub = self._font_small.render(
-            "Equip Robes, Iron Armor, Hats, Cloaks & Blades directly onto your base pilgrim template",
+            "Select a Character Skin — each carries unique animations, particle auras, and arcane trails",
             True,
             PALETTE["ash_light"],
         )
         surface.blit(title, (w // 2 - title.get_width() // 2, 34))
-        surface.blit(sub, (w // 2 - sub.get_width() // 2, 80))
-        pygame.draw.line(surface, PALETTE["solar_gold"], (w // 2 - 310, 108), (w // 2 + 310, 108), 2)
+        surface.blit(sub, (w // 2 - sub.get_width() // 2, 82))
+        pygame.draw.line(surface, skin.accent_color, (w // 2 - 300, 112), (w // 2 + 300, 112), 2)
 
-        # Left Paper-Doll Preview Pedestal
-        prev_rect = pygame.Rect(int(w * 0.06), 132, int(w * 0.38), h - 190)
-        pygame.draw.rect(surface, (18, 16, 20), prev_rect)
+        # Left Showcase Pedestal
+        prev_rect = pygame.Rect(int(w * 0.06), 136, int(w * 0.39), h - 196)
+        pygame.draw.rect(surface, (16, 14, 18), prev_rect)
         pygame.draw.rect(surface, PALETTE["parchment"], prev_rect, 2)
-        pygame.draw.rect(surface, PALETTE["solar_gold"], prev_rect.inflate(-10, -10), 1)
+        pygame.draw.rect(surface, skin.accent_color, prev_rect.inflate(-10, -10), 1)
 
-        cx, cy = prev_rect.centerx, prev_rect.centery - 10
-        ink_col = custom.ink_color
+        cx, cy = prev_rect.centerx, prev_rect.centery - 18
 
-        # Subtle arcane pedestal glow behind paper doll
-        for r_glow, a_glow in ((155, 22), (115, 34), (75, 48)):
-            gs = pygame.Surface((r_glow * 2, r_glow * 2), pygame.SRCALPHA)
-            pygame.draw.circle(gs, (*ink_col, a_glow), (r_glow, r_glow), r_glow)
-            surface.blit(gs, (cx - r_glow, cy - r_glow))
+        # Radial aura glow in the skin's signature color
+        for r_g, a_g in ((170, 22), (125, 36), (80, 52)):
+            gs = pygame.Surface((r_g * 2, r_g * 2), pygame.SRCALPHA)
+            pygame.draw.circle(gs, (*skin.accent_color, a_g), (r_g, r_g), r_g)
+            surface.blit(gs, (cx - r_g, cy - r_g))
 
-        # Composite real layered paper doll
-        doll_surf = self.doll.render_character(custom)
-        bob = int(math.sin(time_s * 2.4) * 3)
-        scaled_doll = pygame.transform.smoothscale(doll_surf, (320, 440))
-        surface.blit(scaled_doll, scaled_doll.get_rect(center=(cx, cy + bob)))
+        # Live animated skin particles behind character
+        self._update_and_draw_skin_aura(surface, skin, cx, cy, time_s)
 
-        # Strip All (Base Template) button
-        strip_btn = pygame.Rect(int(w * 0.11), h - 102, int(w * 0.28), 38)
-        pygame.draw.rect(surface, (36, 26, 28), strip_btn)
-        pygame.draw.rect(surface, PALETTE["abyss_crimson"], strip_btn, 1)
-        st_txt = self._font_small.render("STRIP TO BASE TEMPLATE  [X]", True, PALETTE["parchment"])
-        surface.blit(st_txt, (strip_btn.centerx - st_txt.get_width() // 2, strip_btn.centery - st_txt.get_height() // 2))
+        # Render full, cohesive Gustave Dore x Trench Crusade skin sprite with skin-specific animation!
+        spr = atlas.get_sprite(skin.sprite_key, 1) if atlas is not None else None
+        if spr is not None:
+            # Ground shadow
+            pygame.draw.ellipse(surface, PALETTE["ink_void"], (cx - 84, prev_rect.bottom - 108, 168, 22))
+            # Skin-specific idle animation (stride sway, heavy breathing, floating hover, eldritch pulse)
+            if skin.anim_style in ("hover", "float"):
+                bob = int(math.sin(time_s * 3.4) * 12)
+                sx_scale = 1.0 + math.sin(time_s * 2.2) * 0.025
+                sy_scale = 1.0 - math.sin(time_s * 2.2) * 0.025
+                tilt = math.sin(time_s * 2.0) * 3.5
+            elif skin.anim_style == "eldritch":
+                bob = int(math.sin(time_s * 4.2) * 5)
+                sx_scale = 1.0 + math.sin(time_s * 5.0) * 0.04
+                sy_scale = 1.0 + math.cos(time_s * 5.0) * 0.04
+                tilt = math.sin(time_s * 3.0) * 2.5
+            else:
+                bob = int(math.sin(time_s * 2.6) * 4)
+                sx_scale = 1.0 - math.sin(time_s * 2.6) * 0.015
+                sy_scale = 1.0 + math.sin(time_s * 2.6) * 0.03
+                tilt = math.sin(time_s * 1.6) * 1.5
 
-        # Right Layered Equipment Panel
-        panel_x = int(w * 0.48)
+            max_h = 330
+            max_w = prev_rect.width - 56
+            base_scale = min(max_w / max(1, spr.get_width()), max_h / max(1, spr.get_height()))
+            tw = max(24, int(spr.get_width() * base_scale * sx_scale))
+            th = max(24, int(spr.get_height() * base_scale * sy_scale))
+            anim_spr = pygame.transform.smoothscale(spr, (tw, th))
+            if abs(tilt) > 0.5:
+                anim_spr = pygame.transform.rotate(anim_spr, tilt)
+            dest = anim_spr.get_rect(midbottom=(cx, prev_rect.bottom - 94 + bob))
+            surface.blit(anim_spr, dest)
+
+        # Skin Name & Title plate inside showcase
+        name_s = self._font_lg.render(skin.name.upper(), True, PALETTE["vellum"])
+        title_s = self._font_small.render(skin.title, True, skin.accent_color)
+        surface.blit(name_s, (cx - name_s.get_width() // 2, prev_rect.bottom - 76))
+        surface.blit(title_s, (cx - title_s.get_width() // 2, prev_rect.bottom - 42))
+
+        # Right Skin Info + Loadout Panel
+        panel_x = int(w * 0.49)
         panel_w = int(w * 0.45)
-        start_y = 148
-        row_h = 46
+
+        # Skin Lore & Effect Card
+        info_r = pygame.Rect(panel_x, 136, panel_w, 76)
+        pygame.draw.rect(surface, (22, 19, 24), info_r)
+        pygame.draw.rect(surface, skin.accent_color, info_r, 1)
+        eff_s = self._font_small.render(f"Skin Effect: {skin.effect_desc}", True, skin.accent_color)
+        lore_s = self._font_small.render(skin.lore, True, PALETTE["parchment"])
+        surface.blit(eff_s, (info_r.left + 14, info_r.top + 14))
+        surface.blit(lore_s, (info_r.left + 14, info_r.top + 42))
+
+        start_y = 228
+        row_h = 60
         values = [
-            custom.robe_label,
-            custom.armor_label,
-            custom.hat_label,
-            custom.cloak_label,
+            f"{skin.name}  ({(custom.skin_index % len(SKIN_CATALOG)) + 1}/{len(SKIN_CATALOG)})",
             custom.weapon_label,
             custom.enchantment_label,
-            custom.ink_label,
             custom.spell_label,
         ]
         for idx, (_, label) in enumerate(self.ROWS):
-            r = pygame.Rect(panel_x, start_y + idx * row_h, panel_w, row_h - 6)
+            r = pygame.Rect(panel_x, start_y + idx * row_h, panel_w, row_h - 10)
             sel = idx == self.selected_row
             pygame.draw.rect(surface, (44, 38, 46) if sel else (24, 21, 26), r)
-            pygame.draw.rect(surface, PALETTE["solar_gold"] if sel else PALETTE["slate_etch"], r, 2 if sel else 1)
+            pygame.draw.rect(surface, skin.accent_color if sel else PALETTE["slate_etch"], r, 2 if sel else 1)
 
             k_surf = self._font_med.render(label, True, PALETTE["vellum"] if sel else PALETTE["ash_light"])
-            v_col = ink_col if idx == 6 else PALETTE["parchment"]
-            v_surf = self._font_med.render(f"<  {values[idx]}  >", True, v_col)
-            surface.blit(k_surf, (r.left + 14, r.centery - k_surf.get_height() // 2))
-            surface.blit(v_surf, (r.right - v_surf.get_width() - 14, r.centery - v_surf.get_height() // 2))
+            v_surf = self._font_med.render(f"<  {values[idx]}  >", True, skin.accent_color if idx == 0 else PALETTE["parchment"])
+            surface.blit(k_surf, (r.left + 16, r.centery - k_surf.get_height() // 2))
+            surface.blit(v_surf, (r.right - v_surf.get_width() - 16, r.centery - v_surf.get_height() // 2))
 
         # Enter Arena Button
-        btn = pygame.Rect(panel_x, start_y + len(self.ROWS) * row_h + 14, panel_w, 52)
+        btn = pygame.Rect(panel_x, start_y + len(self.ROWS) * row_h + 22, panel_w, 58)
         sel_btn = self.selected_row == len(self.ROWS)
         pygame.draw.rect(surface, (66, 48, 28) if sel_btn else (34, 28, 24), btn)
         pygame.draw.rect(surface, PALETTE["solar_gold"], btn, 3 if sel_btn else 2)
@@ -427,8 +452,8 @@ class CustomizationUI:
         surface.blit(b_txt, (btn.centerx - b_txt.get_width() // 2, btn.centery - b_txt.get_height() // 2))
 
         hint = self._font_small.render(
-            "Up/Down: Slot  |  Left/Right or Click: Equip Item  |  X: Strip to Base  |  Enter: Play",
+            "Up/Down: Select   |   Left/Right or Click: Switch Skin / Loadout   |   Enter: Play   |   Esc: Return",
             True,
             PALETTE["ash_light"],
         )
-        surface.blit(hint, (w // 2 - hint.get_width() // 2, h - 32))
+        surface.blit(hint, (w // 2 - hint.get_width() // 2, h - 34))
