@@ -255,32 +255,36 @@ def _build_procedural_boss_mesh(kind: str) -> trimesh.Trimesh:
     parts: list[trimesh.Trimesh] = []
     if kind == "eclipse_warden":
         # Towering armored torso, spiked crown-helm, bolted 3D solar halo, and greatsword
-        parts.append(trimesh.creation.cylinder(radius=0.34, height=1.25, sections=12))
+        torso = trimesh.creation.cylinder(radius=0.34, height=1.25, sections=12)
+        torso.apply_transform(trimesh.transformations.rotation_matrix(-math.pi * 0.5, [1, 0, 0]))
+        torso.apply_translation([0, 0.625, 0])
+        parts.append(torso)
         head = trimesh.creation.icosphere(subdivisions=2, radius=0.22)
-        head.apply_translation([0, 0.78, 0])
+        head.apply_translation([0, 1.40, 0])
         parts.append(head)
         # Solar Monstrance 3D halo ring + spikes behind shoulders
         halo = trimesh.creation.annulus(r_min=0.42, r_max=0.52, height=0.06, sections=20)
-        halo.apply_transform(trimesh.transformations.rotation_matrix(math.pi * 0.5, [1, 0, 0]))
-        halo.apply_translation([0, 0.72, -0.24])
+        halo.apply_translation([0, 1.32, -0.24])
         parts.append(halo)
         for i in range(12):
             ang = i * (math.tau / 12.0)
             spike = trimesh.creation.cone(radius=0.05, height=0.32, sections=6)
+            spike.apply_transform(trimesh.transformations.rotation_matrix(-math.pi * 0.5, [1, 0, 0]))
             spike.apply_transform(trimesh.transformations.rotation_matrix(ang - math.pi * 0.5, [0, 0, 1]))
-            spike.apply_translation([math.cos(ang) * 0.62, 0.72 + math.sin(ang) * 0.62, -0.24])
+            spike.apply_translation([math.cos(ang) * 0.50, 1.32 + math.sin(ang) * 0.50, -0.24])
             parts.append(spike)
         # Pauldrons & Greatsword
         for s in (-1, 1):
             p = trimesh.creation.icosphere(subdivisions=2, radius=0.20)
-            p.apply_translation([s * 0.42, 0.42, 0.0])
+            p.apply_translation([s * 0.42, 1.05, 0.0])
             parts.append(p)
         sword = trimesh.creation.box(extents=[0.10, 1.45, 0.04])
-        sword.apply_translation([0.55, 0.35, 0.25])
+        sword.apply_translation([0.55, 0.95, 0.25])
         parts.append(sword)
     else:
         # Hollow Engraver: hunched cathedral monolith, horned crown, 4 crossed burin-blades
         robe = trimesh.creation.cone(radius=0.52, height=1.55, sections=14)
+        robe.apply_transform(trimesh.transformations.rotation_matrix(-math.pi * 0.5, [1, 0, 0]))
         parts.append(robe)
         cowl = trimesh.creation.icosphere(subdivisions=2, radius=0.24)
         cowl.apply_translation([0, 1.38, 0.06])
@@ -288,7 +292,8 @@ def _build_procedural_boss_mesh(kind: str) -> trimesh.Trimesh:
         for i in range(5):
             a = -0.7 + i * 0.35
             sp = trimesh.creation.cone(radius=0.04, height=0.28, sections=6)
-            sp.apply_translation([math.sin(a) * 0.18, 1.62, math.cos(a) * 0.14])
+            sp.apply_transform(trimesh.transformations.rotation_matrix(-math.pi * 0.5, [1, 0, 0]))
+            sp.apply_translation([math.sin(a) * 0.18, 1.56, math.cos(a) * 0.14])
             parts.append(sp)
         for s in (-1, 1):
             for dy in (0.65, 1.02):
@@ -415,6 +420,7 @@ class ModernGL3DRenderer:
         base = trimesh.creation.box(extents=[0.75, 0.14, 0.75])
         base.apply_translation([0, 0.07, 0])
         col = trimesh.creation.cylinder(radius=0.26, height=0.58, sections=8)
+        col.apply_transform(trimesh.transformations.rotation_matrix(-math.pi * 0.5, [1, 0, 0]))
         col.apply_translation([0, 0.43, 0])
         top = trimesh.creation.box(extents=[0.68, 0.12, 0.68])
         top.apply_translation([0, 0.78, 0])

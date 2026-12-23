@@ -39,6 +39,20 @@ def decimate_watertight(mesh: trimesh.Trimesh, grid_res: int = 58) -> trimesh.Tr
     return trimesh.Trimesh(vertices=new_v, faces=new_f, process=False)
 
 
+def _cyl_y(radius: float, height: float, sections: int = 12) -> trimesh.Trimesh:
+    """Create a Y-up cylinder (trimesh defaults to Z-axis)."""
+    m = trimesh.creation.cylinder(radius=radius, height=height, sections=sections)
+    m.apply_transform(trimesh.transformations.rotation_matrix(-math.pi * 0.5, [1, 0, 0]))
+    return m
+
+
+def _cone_y(radius: float, height: float, sections: int = 12) -> trimesh.Trimesh:
+    """Create a Y-up cone with base at y=0 and apex at y=+height."""
+    m = trimesh.creation.cone(radius=radius, height=height, sections=sections)
+    m.apply_transform(trimesh.transformations.rotation_matrix(-math.pi * 0.5, [1, 0, 0]))
+    return m
+
+
 # ---------------------------------------------------------------------------
 # 8 Recognizable Sculpted 3D Artifact Meshes (Book, Trident, Orb, Amulet, ...)
 # ---------------------------------------------------------------------------
@@ -64,19 +78,19 @@ def build_3d_book() -> trimesh.Trimesh:
 def build_3d_trident() -> trimesh.Trimesh:
     """Tall ornate 3-pronged Gothic Trident."""
     parts = []
-    shaft = trimesh.creation.cylinder(radius=0.045, height=1.15, sections=10)
-    shaft.apply_translation([0, 0.55, 0])
+    shaft = _cyl_y(radius=0.045, height=1.15, sections=10)
+    shaft.apply_translation([0, 0.575, 0])
     parts.append(shaft)
     bar = trimesh.creation.box(extents=[0.56, 0.07, 0.07])
-    bar.apply_translation([0, 1.05, 0])
+    bar.apply_translation([0, 1.12, 0])
     parts.append(bar)
     # Center tall spear prong + 2 flanking barbed prongs
-    mid = trimesh.creation.cone(radius=0.06, height=0.46, sections=8)
-    mid.apply_translation([0, 1.32, 0])
+    mid = _cone_y(radius=0.06, height=0.48, sections=8)
+    mid.apply_translation([0, 1.15, 0])
     parts.append(mid)
     for s in (-1, 1):
-        prong = trimesh.creation.cone(radius=0.05, height=0.38, sections=8)
-        prong.apply_translation([s * 0.24, 1.24, 0])
+        prong = _cone_y(radius=0.05, height=0.38, sections=8)
+        prong.apply_translation([s * 0.24, 1.15, 0])
         parts.append(prong)
     return trimesh.util.concatenate(parts)
 
@@ -94,22 +108,23 @@ def build_3d_orb() -> trimesh.Trimesh:
 def build_3d_amulet() -> trimesh.Trimesh:
     """Carved Gothic Octagonal Reliquary Amulet with bail ring & raised central gem."""
     body = trimesh.creation.cylinder(radius=0.32, height=0.10, sections=8)
-    body.apply_transform(trimesh.transformations.rotation_matrix(math.pi * 0.5, [1, 0, 0]))
     gem = trimesh.creation.icosphere(subdivisions=1, radius=0.14)
     gem.apply_translation([0, 0, 0.07])
+    gem_back = trimesh.creation.icosphere(subdivisions=1, radius=0.14)
+    gem_back.apply_translation([0, 0, -0.07])
     bail = trimesh.creation.annulus(r_min=0.08, r_max=0.13, height=0.05, sections=12)
     bail.apply_translation([0, 0.38, 0])
-    return trimesh.util.concatenate([body, gem, bail])
+    return trimesh.util.concatenate([body, gem, gem_back, bail])
 
 
 def build_3d_chalice() -> trimesh.Trimesh:
     """Footed Gothic Brimstone Blood Chalice."""
-    foot = trimesh.creation.cone(radius=0.24, height=0.14, sections=12)
-    stem = trimesh.creation.cylinder(radius=0.06, height=0.36, sections=10)
-    stem.apply_translation([0, 0.28, 0])
-    cup = trimesh.creation.cone(radius=0.28, height=0.38, sections=14)
+    foot = _cone_y(radius=0.24, height=0.14, sections=12)
+    stem = _cyl_y(radius=0.06, height=0.36, sections=10)
+    stem.apply_translation([0, 0.30, 0])
+    cup = _cone_y(radius=0.28, height=0.38, sections=14)
     cup.apply_transform(trimesh.transformations.rotation_matrix(math.pi, [1, 0, 0]))
-    cup.apply_translation([0, 0.66, 0])
+    cup.apply_translation([0, 0.84, 0])
     return trimesh.util.concatenate([foot, stem, cup])
 
 
@@ -117,9 +132,9 @@ def build_3d_phial() -> trimesh.Trimesh:
     """Round-bottomed Alchemical Flask with narrow neck & cork."""
     bulb = trimesh.creation.icosphere(subdivisions=2, radius=0.28)
     bulb.apply_translation([0, 0.28, 0])
-    neck = trimesh.creation.cylinder(radius=0.09, height=0.26, sections=10)
+    neck = _cyl_y(radius=0.09, height=0.26, sections=10)
     neck.apply_translation([0, 0.60, 0])
-    rim = trimesh.creation.cylinder(radius=0.13, height=0.06, sections=10)
+    rim = _cyl_y(radius=0.13, height=0.06, sections=10)
     rim.apply_translation([0, 0.74, 0])
     return trimesh.util.concatenate([bulb, neck, rim])
 
@@ -128,21 +143,20 @@ def build_3d_censer() -> trimesh.Trimesh:
     """Hanging Cathedral Brass Thurible Censer."""
     orb = trimesh.creation.icosphere(subdivisions=2, radius=0.24)
     orb.apply_translation([0, 0.28, 0])
-    spire = trimesh.creation.cone(radius=0.18, height=0.28, sections=8)
-    spire.apply_translation([0, 0.56, 0])
-    chain = trimesh.creation.cylinder(radius=0.025, height=0.36, sections=6)
-    chain.apply_translation([0, 0.82, 0])
+    spire = _cone_y(radius=0.18, height=0.28, sections=8)
+    spire.apply_translation([0, 0.48, 0])
+    chain = _cyl_y(radius=0.025, height=0.36, sections=6)
+    chain.apply_translation([0, 0.90, 0])
     return trimesh.util.concatenate([orb, spire, chain])
 
 
 def build_3d_wand() -> trimesh.Trimesh:
     """Telekinetic Engraved Arcane Scepter / Wand with crescent finial."""
-    rod = trimesh.creation.cylinder(radius=0.04, height=0.95, sections=8)
+    rod = _cyl_y(radius=0.04, height=0.95, sections=8)
     rod.apply_translation([0, 0.48, 0])
     fin = trimesh.creation.icosphere(subdivisions=1, radius=0.13)
     fin.apply_translation([0, 0.98, 0])
     ring = trimesh.creation.annulus(r_min=0.16, r_max=0.21, height=0.04, sections=14)
-    ring.apply_transform(trimesh.transformations.rotation_matrix(math.pi * 0.5, [1, 0, 0]))
     ring.apply_translation([0, 0.98, 0])
     return trimesh.util.concatenate([rod, fin, ring])
 
@@ -156,9 +170,9 @@ def build_solar_halo_mesh() -> trimesh.Trimesh:
     for i in range(16):
         a = i * (math.tau / 16.0)
         h = 0.34 if i % 2 == 0 else 0.22
-        sp = trimesh.creation.cone(radius=0.045, height=h, sections=6)
+        sp = _cone_y(radius=0.045, height=h, sections=6)
         sp.apply_transform(trimesh.transformations.rotation_matrix(a - math.pi * 0.5, [0, 0, 1]))
-        sp.apply_translation([math.cos(a) * (0.50 + h * 0.4), math.sin(a) * (0.50 + h * 0.4), 0.0])
+        sp.apply_translation([math.cos(a) * 0.48, math.sin(a) * 0.48, 0.0])
         parts.append(sp)
     return trimesh.util.concatenate(parts)
 
