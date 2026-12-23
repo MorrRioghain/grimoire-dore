@@ -319,3 +319,32 @@ def make_mob_armor_tex(kind: str, size: int = 256) -> bytes:
         b = np.where(vein, 0.34, 0.68 + n2 * 0.14)
 
     return _to_rgb_bytes(np.stack([r, g, b], axis=2))
+
+
+def campaign_floor(stage, size):
+    if stage < 4:
+        return make_floor_flagstone_tex(size)
+    y,x = np.mgrid[:size,:size] / size
+    noise = _fbm(size,100+stage)
+    if stage == 4:
+        # Sea glass, cut into overlapping scallops
+        d = np.minimum.reduce([np.hypot((x*3+i*.5)%1-.5,(y*3+i*.5)%1) for i in range(2)])
+        rgb = (.24+.28*noise+.07*np.sin(d*25))[...,None]*[.45,.91,1.06]
+        rgb[np.abs(d-.44)<.012] = [.45,.68,.72]
+    elif stage == 5:
+        d = np.abs(noise-.49)
+        rgb = (.11+.24*noise)[...,None]*[1.1,1,.93]
+        rgb += np.exp(-75*d)[...,None]*[.83,.31,.055]
+    elif stage == 6:
+        u,v = (x+y)%1,(x-y)%1
+        veins = np.minimum(abs(u-.5),abs(v-.5))
+        rgb = (.16+.29*noise)[...,None]*[.68,.95,.71]
+        rgb[veins<.016] *= .38
+        rgb[np.abs(veins-.048)<.007] = [.5,.46,.24]
+    else:
+        r = np.hypot(x-.5,y-.5)
+        angle = np.arctan2(y-.5,x-.5)
+        rgb = (.12+.19*noise)[...,None]*[.76,.72,1.2]
+        rgb[(abs(r-.39)<.005)|(abs(r-.19-.105*np.cos(8*angle))<.008)] = [.82,.64,.34]
+        rgb[noise>.765] = [.67,.74,.98]
+    return _relief(rgb,noise*.19)

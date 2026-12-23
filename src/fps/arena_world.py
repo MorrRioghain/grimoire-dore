@@ -1,5 +1,5 @@
 """ULTRAKILL x Binding of Isaac 3D Cathedral Arena: multi-elevation depth, Jump Pads,
-Slam/Slide/Parry, Style Meter (D..ULTRAKILL), 4 Layers, and stackable Isaac Relic synergies.
+Slam/Slide/Parry, Style Meter (D..ULTRAKILL), 8 stages, and stackable Isaac Relic synergies.
 """
 
 from __future__ import annotations
@@ -10,6 +10,10 @@ import random
 from typing import Optional
 import numpy as np
 import pygame
+
+from src.fps.chapters import CHAPTERS, build_map, routes
+from src.fps.seals import SealMagic
+from src.fps.folio import SEALS
 
 from src.config import PALETTE
 from src.contracts import EnchantmentType, SpellId, WeaponType
@@ -311,7 +315,11 @@ class ExplosionBurst:
     max_life: float
 
 
-class ArenaWorld:
+LAYERS.extend((key,title) for key,title,_ in CHAPTERS)
+LAYER_LAYOUTS.extend(build_map(i) for i in range(len(CHAPTERS)))
+
+
+class ArenaWorld(SealMagic):
     """ULTRAKILL x Binding of Isaac 3D FPS arena state."""
 
     def __init__(self, quests: QuestSystem, *, seed: int | None = None) -> None:
@@ -323,6 +331,10 @@ class ArenaWorld:
         self.style = StyleTracker()
         self._rng = random.Random(seed)
         self.kills = 0
+        self.level = 1
+        self.xp = 0
+        self.completed = False
+        self.showcase = False
         self.stasis = 0.0
         self.arcs = []
 
@@ -414,12 +426,20 @@ class ArenaWorld:
         return float(self.floor_heights[gy, gx])
 
     def _setup_layer(self, layer_idx: int) -> None:
-        self.layer_index = layer_idx % len(LAYERS)
+        self.layer_index = layer_idx
+        self.reset_seals()
+        self._route_cell = None
+        self.explosions.clear()
+        self.active_beams.clear()
+        self.active_halo_timer = self.dash_timer = self.dash_cd = 0.
+        self.is_slamming = self.is_sliding = False
+        self.player_yaw, self.player_pitch = -math.pi/2, 0.
+        self.spell_cooldowns = dict.fromkeys(PAGES, 0.)
         self.grid = np.array([[int(ch) for ch in row] for row in LAYER_LAYOUTS[self.layer_index]], dtype=np.int32)
         self.h, self.w = self.grid.shape
         self.floor_heights = self._build_elevation_map()
         self.descent_gate = None
-        scale = 1.0 + layer_idx * 0.30
+        scale = 1.0 + layer_idx * 0.24
 
         # Regular gothic garrison across the expanded 28x28 cathedral nave & side chapels
         self.enemies = [
@@ -433,21 +453,21 @@ class ArenaWorld:
         ]
 
         # Dedicated Multi-Phase Boss Fight per Layer in the Grand Northern Boss Sanctum!
-        if self.layer_index == 0:
+        if self.layer_index in (0,4):
             self.enemies.append(
                 ArenaEnemy(
                     "eclipse_warden", 14.0, 4.0, 420.0 * scale, 420.0 * scale, 1.9, 22.0,
                     is_boss=True, boss_name="THE ECLIPSE WARDEN", boss_title="Herald of the Black Sun",
                 )
             )
-        elif self.layer_index == 1:
+        elif self.layer_index in (1,6):
             self.enemies.append(
                 ArenaEnemy(
                     "hollow_engraver", 14.0, 4.0, 480.0 * scale, 480.0 * scale, 1.8, 24.0,
                     is_boss=True, boss_name="THE HOLLOW ENGRAVER", boss_title="Archivist of Cursed Copperplates",
                 )
             )
-        elif self.layer_index == 2:
+        elif self.layer_index in (2,5):
             self.enemies.append(
                 ArenaEnemy(
                     "censer_knight", 14.0, 4.0, 540.0 * scale, 540.0 * scale, 2.1, 26.0,
@@ -477,6 +497,34 @@ class ArenaWorld:
         self.projectiles.clear()
         spots = [(10.5, 21.5), (17.5, 21.5), (4.5, 13.5), (23.5, 13.5)]
         self.pedestals = [RelicPedestal(pool[i % len(pool)], sx, sy) for i, (sx, sy) in enumerate(spots)]
+        if layer_idx >= 4:
+            boss = self.active_boss
+            boss.boss_name = ("THE TIDEKEEPER","ASHEN PROVOST","THORN SCRIBE","THE LAST STAR")[layer_idx-4]
+            boss.boss_title = ("Keeper of Glass","Master of Embers","Binder of Roots","Sovereign of Night")[layer_idx-4]
+            for j in range(layer_idx-2):
+                kind = ("gargoyle","censer_knight","ink_wraith")[(j+layer_idx)%3]
+                self.enemies.append(ArenaEnemy(kind, 3.5+j*5, 8.5, 80*scale,80*scale,2.1,16))
+        picked = {t.id for t in self.tomes if t.collected}
+        self.tomes = self._spawn_tomes()
+        self.props = self._spawn_props()
+        for tome in self.tomes:
+            tome.collected = tome.id in picked
+        # Move obstructed spawns onto reachable tile centers, including old maps.
+        cells = routes(self.grid,(14,24))
+        used = {(14,24),(14,2)}
+        for obj in [*self.tomes,*self.pedestals,*self.enemies,*self.props]:
+            prop = isinstance(obj,dict)
+            x,y = (obj["x"],obj["y"]) if prop else (obj.x,obj.y)
+            cell = int(x),int(y)
+            if cell not in cells or cell in used or self.is_blocked(x,y,.36):
+                cell = min((c for c in cells if c not in used),
+                           key=lambda c:(c[0]+.5-x)**2+(c[1]+.5-y)**2)
+                x,y = cell[0]+.5,cell[1]+.5
+                if prop:
+                    obj.update(x=x,y=y)
+                else:
+                    obj.x,obj.y = x,y
+            used.add(cell)
         self.player_x, self.player_y = 14.0, 24.5
         self.player_z = self.floor_height_at(self.player_x, self.player_y)
         self.player_vz = 0.0
@@ -515,6 +563,7 @@ class ArenaWorld:
         self.equipped_spell_idx = self.unlocked_spells.index(sp)
 
     def unlock_all_showcase(self) -> None:
+        self.showcase = True
         for sid in PAGES:
             self.unlock_spell(sid)
         for ench in EnchantmentType:
@@ -813,9 +862,9 @@ class ArenaWorld:
         if hits > 0:
             self.style.add("+BRIMSTONE BEAM", 130.0 * hits)
 
-    def clear_path(self, x, y, tx, ty):
+    def clear_path(self, x, y, tx, ty, radius=0.04):
         steps = max(1, math.ceil(math.hypot(tx - x, ty - y) * 10))
-        return all(not self.is_blocked(x + (tx-x)*i/steps, y + (ty-y)*i/steps, 0.04)
+        return all(not self.is_blocked(x + (tx-x)*i/steps, y + (ty-y)*i/steps, radius)
                    for i in range(1, steps + 1))
 
     def chain_targets(self):
@@ -852,13 +901,18 @@ class ArenaWorld:
             if not targets:
                 self.quests.add_notification("Aim at a visible enemy", 1.0)
                 return False
+        if sid in (ArenaPage.STAR, ArenaPage.BLADES) and not self.visible_foes(self.player_x,self.player_y,14):
+            self.quests.add_notification("No visible foes in range",1)
+            return False
         self.mana -= sdef.mana_cost
         self.spell_cooldowns[sid] = sdef.cooldown / self.synergy.fire_rate_mult
         self.cast_anim_timer = 0.26
         cos_y, sin_y = math.cos(self.player_yaw), math.sin(self.player_yaw)
         dmg_mult = self.synergy.damage_mult
 
-        if sid == SpellId.LUMINOUS_QUILL:
+        if sid in SEALS:
+            self.cast_seal(sid,cos_y,sin_y)
+        elif sid == SpellId.LUMINOUS_QUILL:
             if self.synergy.brimstone:
                 self._fire_brimstone_beam(cos_y, sin_y, 32.0 * dmg_mult)
             else:
@@ -926,7 +980,7 @@ class ArenaWorld:
     ) -> None:
         if enemy.dead:
             return
-        enemy.hp -= dmg
+        enemy.hp -= dmg * (1 + .06*(self.level-1))
         enemy.hurt_timer = 0.14
         self.hit_marker_timer = 0.16
         if ench == EnchantmentType.EMBER:
@@ -953,6 +1007,15 @@ class ArenaWorld:
         if enemy.hp <= 0.0:
             enemy.dead = True
             self.kills += 1
+            self.xp += 60 if enemy.is_boss else 20
+            if self.xp >= 100:
+                self.xp -= 100
+                self.level += 1
+                self.max_hp += 8
+                self.max_mana += 4
+                self.hp = min(self.max_hp,self.hp+28)
+                self.mana = self.max_mana
+                self.quests.add_notification(f"Level {self.level}  /  +8 HP   +4 ink   +6% damage", 2.8)
             for page, earned in ((ArenaPage.CHAIN, self.kills == 3), (ArenaPage.STILL, enemy.is_boss)):
                 if earned and self.unlock_spell(page):
                     self.quests.add_notification(f"{PAGES[page][0]} page acquired: {SPELL_CATALOG[page].name}", 3.0)
@@ -987,6 +1050,7 @@ class ArenaWorld:
         self.active_beams = [b for b in self.active_beams if (setattr(b, "remaining", b.remaining - dt) or True) and b.remaining > 0.0]
         self.explosions = [ex for ex in self.explosions if (setattr(ex, "remaining", ex.remaining - dt) or True) and ex.remaining > 0.0]
 
+        self.tick_seals(dt)
         # Grand Spells
         if self.active_sun is not None:
             self.active_sun["timer"] -= dt
@@ -1131,6 +1195,10 @@ class ArenaWorld:
         self.projectiles = alive_projs
 
         # Enemies (with readable spacing, attack windup telegraphs, and smooth animation states!)
+        cell = int(self.player_x),int(self.player_y)
+        if cell != self._route_cell:
+            self._route_cell = cell
+            self._routes = routes(self.grid,cell)
         alive_enemies = 0
         for e in self.enemies:
             if e.dead:
@@ -1157,6 +1225,9 @@ class ArenaWorld:
             dist = math.hypot(dx, dy)
             e.facing_yaw = math.atan2(dy, dx)
 
+            visible = self.clear_path(e.x,e.y,self.player_x,self.player_y)
+            if not visible:
+                e.windup_timer = 0.
             # Telegraph windup before striking/firing so players can react & PARRY!
             if e.windup_timer > 0.0:
                 e.windup_timer -= dt
@@ -1189,10 +1260,16 @@ class ArenaWorld:
                 e.anim_state = "hurt"
             elif e.attack_anim_timer > 0.0:
                 e.anim_state = "attack"
-            elif 1.85 < dist < (19.0 if e.is_boss else 14.5):
+            elif (dist > 1.85 or not visible) and dist < (19.0 if e.is_boss else 14.5):
                 e.anim_state = "walk"
-                nx = e.x + (dx / dist) * e.speed * dt
-                ny = e.y + (dy / dist) * e.speed * dt
+                if not visible or not self.clear_path(e.x, e.y, self.player_x, self.player_y, .35):
+                    tx,ty = self._routes.get((int(e.x),int(e.y)),cell)
+                    dx,dy = tx+.5-e.x,ty+.5-e.y
+                    travel = max(.01, math.hypot(dx,dy))
+                else:
+                    travel = dist
+                nx = e.x + (dx / travel) * e.speed * dt
+                ny = e.y + (dy / travel) * e.speed * dt
                 if not self.is_blocked(nx, e.y, 0.35):
                     e.x = nx
                 if not self.is_blocked(e.x, ny, 0.35):
@@ -1200,6 +1277,8 @@ class ArenaWorld:
             else:
                 e.anim_state = "idle"
 
+            if not visible:
+                continue
             if dist <= 2.2 and e.attack_cd <= 0.0:
                 e.windup_timer = 0.36
             elif 2.4 < dist < (16.5 if e.is_boss else 11.5) and e.attack_cd <= 0.0 and (
@@ -1211,13 +1290,21 @@ class ArenaWorld:
 
         # Layer Clear -> Open Golden Descent Gate to next deeper ULTRAKILL Layer!
         if alive_enemies == 0 and self.descent_gate is None:
+            if self.layer_index < len(SEALS):
+                page = tuple(SEALS)[self.layer_index]
+                if self.unlock_spell(page):
+                    self.quests.add_notification(f"Seal earned  /  {SPELL_CATALOG[page].name}   [T] Bind",4)
             self.descent_gate = (14.0, 2.5)
+            self.projectiles.clear()
             self.quests.add_notification("LAYER CLEARED! Enter the Descent Gate north to descend deeper!", 4.5)
             self.style.add("+LAYER CLEARED", 400.0)
 
         if self.descent_gate is not None:
             gx, gy = self.descent_gate
             if math.hypot(self.player_x - gx, self.player_y - gy) < 1.2:
+                if self.layer_index == len(LAYERS)-1:
+                    self.completed = True
+                    return
                 self.hp = min(self.max_hp, self.hp + 40.0)
                 self._setup_layer(self.layer_index + 1)
                 self.quests.add_notification(f"DESCENDED TO {self.layer_title}", 3.5)
@@ -1275,6 +1362,12 @@ class ArenaWorld:
     def _damage_player(self, dmg: float) -> None:
         if self.invuln_timer > 0.0:
             return
+        if self.oath > 0:
+            self.oath = 0.
+            self.invuln_timer = .55
+            self.burst(ArenaPage.RIPOSTE,self.player_x,self.player_y,6,105,True)
+            self.style.add("+OATH KEPT",180)
+            return
         if self.active_halo_timer > 0.0:
             dmg *= 0.45
         self.hp -= dmg
@@ -1286,4 +1379,4 @@ class ArenaWorld:
             self.hp = self.max_hp
             self.mana = self.max_mana
             self.player_x, self.player_y = 14.0, 24.5
-            self.quests.add_notification("Re-etched at the Cathedral Nave", 3.0)
+            self.quests.add_notification("Returned to the stage entrance", 3.0)

@@ -10,7 +10,8 @@ import pygame
 from src.config import FPS, PALETTE, SCREEN_HEIGHT, SCREEN_WIDTH, TITLE
 from src.contracts import EnchantmentType, SpellId, WeaponType
 from src.engine.art_loader import DoreArtAtlas
-from src.fps.arena_world import ArenaWorld
+from src.fps.arena_world import ArenaWorld, LAYERS
+from src.fps import checkpoint
 from src.fps.customization import CharacterCustomization, CustomizationUI
 from src.fps.raycaster import FPSRenderer
 from src.fps.tome_ui import GrimoireTomeUI, SPELL_META
@@ -29,6 +30,7 @@ class FPSGame:
 
     def __init__(self, headless: bool = False, debug: bool = False) -> None:
         self.headless = headless
+        self.save_error = False
         self.debug = debug
         if not pygame.get_init():
             pygame.init()
@@ -89,8 +91,25 @@ class FPSGame:
                 self.running = False
                 return
 
+            if self.mode == "victory":
+                if event.type == pygame.KEYDOWN and event.key == pygame.K_RETURN:
+                    self.quests = QuestSystem()
+                    self.world = ArenaWorld(self.quests)
+                    self.mode = "customize"
+                continue
+
             if self.mode == "customize":
                 if event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_F5 and checkpoint.SAVE.is_file():
+                        try:
+                            self.world = checkpoint.resume()
+                        except (OSError, ValueError, TypeError, KeyError, IndexError):
+                            self.save_error = True
+                            continue
+                        self.quests = self.world.quests
+                        self.mode = "playing"
+                        self._set_mouse_capture(True)
+                        continue
                     action = self.custom_ui.handle_key(event.key, self.custom)
                     if action == "enter_arena":
                         self.enter_arena()
@@ -149,6 +168,9 @@ class FPSGame:
                         self.world.cast_equipped_spell(self.custom.ink_color)
                     elif event.key == pygame.K_j:
                         self.world.melee_attack()
+                    elif event.key == pygame.K_F6 and self.debug:
+                        self.world.showcase = True
+                        self.world._setup_layer((self.world.layer_index + 1) % len(LAYERS))
                     elif event.key == pygame.K_F9 and self.debug:
                         self.world.unlock_all_showcase()
 
@@ -187,7 +209,17 @@ class FPSGame:
             self.world.player_pitch = max(-0.45, min(0.45, self.world.player_pitch - my * 0.0022))
 
         self.world.move_player(forward, strafe, jump, dash, dt, slide_or_slam=slide_or_slam)
+        previous = self.world.layer_index
         self.world.update(dt)
+        if self.world.completed:
+            self.mode = "victory"
+            self._set_mouse_capture(False)
+        elif previous != self.world.layer_index and not self.headless and not self.world.showcase:
+            try:
+                checkpoint.save(self.world)
+                self.quests.add_notification("Checkpoint saved   /   F5 in wardrobe to resume",3)
+            except OSError:
+                self.quests.add_notification("Could not save checkpoint",4)
 
     def _draw_hud(self) -> None:
         w, h = SCREEN_WIDTH, SCREEN_HEIGHT
@@ -269,7 +301,7 @@ class FPSGame:
 
         # Isaac Relic Inventory Strip + Live Synergy Stats under top-left HUD
         syn = self.world.synergy
-        tags = [f"DMG x{syn.damage_mult:.1f}", f"SHOTS {syn.shot_count}"]
+        tags = [f"DMG x{syn.damage_mult * (1 + .06 * (self.world.level - 1)):.1f}", f"SHOTS {syn.shot_count}"]
         if syn.brimstone:
             tags.append("BRIMSTONE")
         if syn.homing:
@@ -294,6 +326,16 @@ class FPSGame:
             else:
                 pygame.draw.circle(self.screen, rel.color, box.center, 8)
 
+        world = self.world
+        enemies = sum(not e.dead for e in world.enemies)
+        task = f"{enemies} foes" if enemies else "North gate open"
+        stage = world.layer_index+1
+        pygame.draw.rect(self.screen,(16,14,20),(18,195,344,52))
+        progress = f"LV {world.level}   {world.xp}/100 XP    /    Stage {stage}/{len(LAYERS)}    /    {task}"
+        self.screen.blit(self._font_sm.render(progress,True,PALETTE["parchment"]),(26,201))
+        for i in range(len(LAYERS)):
+            color = PALETTE["solar_gold"] if i<stage-1 or (i==stage-1 and not enemies) else (ink if i==stage-1 else (69,64,73))
+            pygame.draw.rect(self.screen,color,(26+40*i+8*(i//4),228,36,7))
         # Top-Center Layer Title + Dedicated Multi-Phase Boss Health Bar!
         layer_s = self._font_sm.render(self.world.layer_title, True, PALETTE["parchment"])
         self.screen.blit(layer_s, (w // 2 - layer_s.get_width() // 2, 10))
@@ -351,6 +393,9 @@ class FPSGame:
             if not e.dead:
                 col = PALETTE["solar_white"] if e.is_boss else PALETTE["abyss_crimson"]
                 pygame.draw.circle(self.screen, col, (mx0 + int(e.x * cell), my0 + int(e.y * cell)), 4 if e.is_boss else 2)
+        if world.descent_gate:
+            gx,gy = world.descent_gate
+            pygame.draw.circle(self.screen,PALETTE["solar_gold"],(mx0+int(gx*cell),my0+int(gy*cell)),6,2)
         px_m = mx0 + int(self.world.player_x * cell)
         py_m = my0 + int(self.world.player_y * cell)
         pygame.draw.circle(self.screen, ink, (px_m, py_m), 4)
@@ -438,6 +483,10 @@ class FPSGame:
     def render(self) -> None:
         if self.mode == "customize":
             self.custom_ui.draw(self.screen, self.custom, self.atlas, self.time_s)
+            if checkpoint.SAVE.is_file():
+                label = "Checkpoint unreadable" if self.save_error else "[F5] Resume last stage checkpoint"
+                hint = self._font_md.render(label,True,PALETTE["solar_gold"])
+                self.screen.blit(hint,hint.get_rect(center=(927,568)))
             return
 
         self.renderer.render_world(self.screen, self.world, self.custom, self.time_s)
@@ -448,7 +497,17 @@ class FPSGame:
             label = self._font_md.render(f"SILENT HOUR   {self.world.stasis:.1f}", True, color)
             self.screen.blit(label, label.get_rect(center=(SCREEN_WIDTH//2, SCREEN_HEIGHT//2+52)))
 
-        if self.mode == "paused":
+        if self.mode == "victory":
+            veil = pygame.Surface(self.screen.get_size(),pygame.SRCALPHA)
+            veil.fill((9,7,14,221))
+            self.screen.blit(veil,(0,0))
+            w = self.world
+            for i,line in enumerate(("THE LAST STAR FALLS", "Campaign complete   /   Eight gates sealed",
+                                     f"Level {w.level}    /    {w.kills} foes slain    /    {len(w.unlocked_spells)} pages",
+                                     "[Enter] Return to wardrobe")):
+                label = (self._font_lg if not i else self._font_md).render(line,True,PALETTE["solar_gold"] if not i else PALETTE["parchment"])
+                self.screen.blit(label,label.get_rect(center=(640,276+i*52)))
+        elif self.mode == "paused":
             veil = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
             veil.fill((*PALETTE["ink_void"], 170))
             self.screen.blit(veil, (0, 0))

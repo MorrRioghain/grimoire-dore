@@ -10,6 +10,9 @@ import pygame
 
 from src.fps import textures
 from src.fps.arc_fx import draw_arcs
+from src.fps.seals import draw_seals
+from src.fps.chapters import TINTS
+from src.fps.textures import campaign_floor
 from src.fps.folio import PAGES, RELIC_TIERS, TIERS
 from src.config import PALETTE
 from src.contracts import EnchantmentType, SpellId, WeaponType
@@ -22,6 +25,7 @@ _FPS_DIR = Path(__file__).resolve().parents[2] / "assets" / "fps"
 _ITEMS_DIR = Path(__file__).resolve().parents[2] / "assets" / "items"
 
 _ZONE_TINTS: dict[str, tuple[float, float, float]] = {
+    **TINTS,
     "nave_of_ash": (1.0, 0.96, 0.88),
     "sunken_scriptorium": (0.82, 0.92, 1.05),
     "belfry_of_eclipses": (1.08, 0.95, 0.74),
@@ -162,6 +166,10 @@ class FPSRenderer:
         time_s: float,
     ) -> None:
         """Raytrace 3D walls, sky/floor, chiaroscuro fog, and Z-buffered billboards."""
+        if getattr(self,"_floor_stage",None) != world.layer_index:
+            self._floor_stage = world.layer_index
+            n = self._tex_size
+            self._floor_tex = np.frombuffer(campaign_floor(world.layer_index,n),np.uint8).reshape(n,n,3).transpose(1,0,2)
         px = float(world.player_x)
         py = float(world.player_y)
         slide_drop = -0.32 if getattr(world, "is_sliding", False) else 0.0
@@ -324,6 +332,7 @@ class FPSRenderer:
             if point:
                 tx, ty = point
                 return self.width*.5*(1+tx/ty), horizon*self.height/self.rh + (pz*140-26)/ty
+        draw_seals(surface,world,project)
         if world.arcs:
             draw_arcs(surface, world.arcs, project)
 
@@ -564,6 +573,13 @@ class FPSRenderer:
                 sx_m, sy_m, tilt, bob = 1.0, 1.0, 0.0, 0
                 if obj.kind in ("ink_wraith", "gargoyle"):
                     bob = int(math.sin(atime * 4.8 + obj.x) * (16 / max(1.0, ty)))
+                if astate == "idle":
+                    sy_m += .018*math.sin(3*atime)
+                    tilt = 1.6*math.sin(1.8*atime)
+                if obj.kind == "gargoyle":
+                    sx_m += .095*math.cos(8*atime)
+                if obj.kind == "ink_wraith":
+                    tilt += 4*math.sin(3*atime)
                 if astate == "walk":
                     stride = math.sin(atime * 9.0 + obj.x)
                     bob -= int(abs(stride) * (10 / max(1.0, ty)))
@@ -571,7 +587,8 @@ class FPSRenderer:
                 elif astate == "windup":
                     sx_m, sy_m, tilt = 1.12, 0.90, -8.0
                 elif astate == "attack":
-                    sx_m, sy_m, tilt = 1.16, 1.08, 10.0
+                    strike = math.sin(math.pi*obj.attack_anim_timer/.25)
+                    sx_m, sy_m, tilt = 1+.19*strike, 1+.11*strike, 11*strike
                 elif astate == "hurt":
                     sx_m, sy_m, tilt = 0.88, 1.12, -12.0
 

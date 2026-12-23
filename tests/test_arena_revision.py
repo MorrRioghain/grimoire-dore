@@ -5,7 +5,7 @@ import pytest
 from src.contracts import EnchantmentType, SpellId
 from src.fps.arena_world import ArenaWorld, ArenaProjectile
 from src.fps.effigies import effigy, KINDS
-from src.fps.folio import ArenaPage, PAGES, SPELL_CATALOG, RELIC_TIERS, draw_relics
+from src.fps.folio import SEALS, ArenaPage, PAGES, SPELL_CATALOG, RELIC_TIERS, draw_relics
 from src.fps.isaac_items import RELIC_CATALOG
 from src.magic.quests import QuestSystem
 
@@ -34,7 +34,7 @@ def test_distinct_pages_from_combat_and_quests():
     assert SpellId.SUMMON_SUN in w.unlocked_spells
     w._setup_layer(1)
     w._damage_enemy(w.active_boss, 999, EnchantmentType.NONE)
-    assert set(w.unlocked_spells) == set(PAGES)
+    assert set(w.unlocked_spells) == set(PAGES) - set(SEALS)
     equip(w, SpellId.SUMMON_MONSTROSITY)
     w.assign_spell_to_slot(2, SpellId.SUMMON_MONSTROSITY)
     assert len(set(w.spell_slots)) == 6
