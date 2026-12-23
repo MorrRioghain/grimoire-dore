@@ -1,0 +1,1 @@
+"""Grimoire Dore game package."""
