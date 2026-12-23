@@ -13,6 +13,7 @@ from src.engine.art_loader import DoreArtAtlas
 from src.fps.arena_world import ArenaWorld
 from src.fps.customization import CharacterCustomization, CustomizationUI
 from src.fps.raycaster import FPSRenderer
+from src.fps.tome_ui import GrimoireTomeUI, SPELL_META
 try:
     from src.fps.gl_renderer import ModernGL3DRenderer
 except Exception:
@@ -59,6 +60,7 @@ class FPSGame:
         self.atlas = DoreArtAtlas()
         self.custom = CharacterCustomization.load(_PROFILE_PATH)
         self.custom_ui = CustomizationUI()
+        self.tome_ui = GrimoireTomeUI()
         self.quests = QuestSystem()
         self.world = ArenaWorld(self.quests)
         self.world.apply_customization(self.custom)
@@ -110,6 +112,16 @@ class FPSGame:
                         self.enter_arena()
                 continue
 
+            if self.mode == "grimoire":
+                if event.type == pygame.KEYDOWN:
+                    act = self.tome_ui.handle_key(event.key, self.world)
+                    if act == "close":
+                        self.mode = "playing"
+                        self._set_mouse_capture(True)
+                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    self.tome_ui.handle_click(event.pos, self.world)
+                continue
+
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
                     if self.mode == "playing":
@@ -118,19 +130,12 @@ class FPSGame:
                     elif self.mode == "paused":
                         self.mode = "playing"
                         self._set_mouse_capture(True)
-                    elif self.mode == "grimoire":
-                        self.mode = "playing"
-                        self._set_mouse_capture(True)
                 elif event.key == pygame.K_c:
                     self.mode = "customize"
                     self._set_mouse_capture(False)
-                elif event.key == pygame.K_TAB:
-                    if self.mode == "playing":
-                        self.mode = "grimoire"
-                        self._set_mouse_capture(False)
-                    elif self.mode == "grimoire":
-                        self.mode = "playing"
-                        self._set_mouse_capture(True)
+                elif event.key in (pygame.K_TAB, pygame.K_t):
+                    self.mode = "grimoire"
+                    self._set_mouse_capture(False)
                 elif self.mode == "playing":
                     if event.key == pygame.K_q:
                         self.world.active_weapon = (
@@ -149,10 +154,7 @@ class FPSGame:
                                 self.world.unlocked_spells
                             )
                     elif event.key in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5, pygame.K_6):
-                        slot = event.key - pygame.K_1
-                        target_sid = _SPELL_ORDER[slot]
-                        if target_sid in self.world.unlocked_spells:
-                            self.world.equipped_spell_idx = self.world.unlocked_spells.index(target_sid)
+                        self.world.select_slot(event.key - pygame.K_1)
                     elif event.key == pygame.K_u:
                         self.world.cast_equipped_spell(self.custom.ink_color)
                     elif event.key == pygame.K_j:
@@ -212,26 +214,23 @@ class FPSGame:
             for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
                 pygame.draw.line(self.screen, PALETTE["abyss_crimson"], (cx + dx * 5, cy + dy * 5), (cx + dx * 13, cy + dy * 13), 2)
 
-        # Off-screen enemy radar chevrons around crosshair (so flanking monsters are easy to track!)
+        # Off-screen enemy radar glowing orbs around crosshair (smooth rings, zero basic triangles!)
         for e in self.world.enemies:
             if e.dead:
                 continue
             dx, dy = e.x - self.world.player_x, e.y - self.world.player_y
             dist = math.hypot(dx, dy)
-            if dist > 12.0:
+            if dist > 16.0:
                 continue
             rel = (math.atan2(dy, dx) - self.world.player_yaw + math.pi) % math.tau - math.pi
             if abs(rel) > 0.65:
                 rad = 58.0
-                # Map relative angle around crosshair ring (0 = up/ahead, +pi/2 = right, -pi/2 = left)
                 screen_ang = rel - math.pi * 0.5
-                ix = cx + math.cos(screen_ang) * rad
-                iy = cy + math.sin(screen_ang) * rad
-                tip = (int(ix + math.cos(screen_ang) * 11), int(iy + math.sin(screen_ang) * 11))
-                l_pt = (int(ix + math.cos(screen_ang + 2.3) * 8), int(iy + math.sin(screen_ang + 2.3) * 8))
-                r_pt = (int(ix + math.cos(screen_ang - 2.3) * 8), int(iy + math.sin(screen_ang - 2.3) * 8))
+                ix = int(cx + math.cos(screen_ang) * rad)
+                iy = int(cy + math.sin(screen_ang) * rad)
                 col = PALETTE["solar_gold"] if (e.is_boss or e.anim_state == "windup") else PALETTE["abyss_crimson"]
-                pygame.draw.polygon(self.screen, col, [tip, l_pt, r_pt])
+                pygame.draw.circle(self.screen, col, (ix, iy), 6 if e.is_boss else 4)
+                pygame.draw.circle(self.screen, PALETTE["solar_white"], (ix, iy), 2)
 
         # Top-Left: Pilgrim status + Dead Cells-style live Skin Portrait Badge
         panel = pygame.Rect(18, 18, 344, 108)
@@ -300,9 +299,30 @@ class FPSGame:
             else:
                 pygame.draw.circle(self.screen, rel.color, box.center, 8)
 
-        # Top-Center Layer Title + Binding of Isaac Relic Banner
+        # Top-Center Layer Title + Dedicated Multi-Phase Boss Health Bar!
         layer_s = self._font_sm.render(self.world.layer_title, True, PALETTE["parchment"])
         self.screen.blit(layer_s, (w // 2 - layer_s.get_width() // 2, 10))
+
+        boss = self.world.active_boss
+        if boss is not None:
+            bw_bar = 480
+            bx_bar = w // 2 - bw_bar // 2
+            by_bar = 34
+            b_title = boss.boss_name or boss.kind.replace("_", " ").upper()
+            phase_tag = "PHASE II — ENRAGED" if boss.phase >= 2 else (boss.boss_title or "SANCTUM GUARDIAN")
+            b_col = (255, 198, 64) if boss.phase >= 2 else (228, 44, 72)
+            bt_s = self._font_md.render(f"{b_title}   —   {phase_tag}", True, PALETTE["solar_gold"])
+            self.screen.blit(bt_s, (w // 2 - bt_s.get_width() // 2, by_bar))
+            bar_r = pygame.Rect(bx_bar, by_bar + 24, bw_bar, 18)
+            pygame.draw.rect(self.screen, (18, 12, 18), bar_r)
+            hp_frac = max(0.0, min(1.0, boss.hp / max(1.0, boss.max_hp)))
+            pygame.draw.rect(self.screen, b_col, (bx_bar + 2, by_bar + 26, int((bw_bar - 4) * hp_frac), 14))
+            # 50% Phase II notch
+            pygame.draw.line(self.screen, PALETTE["solar_white"], (bx_bar + bw_bar // 2, by_bar + 24), (bx_bar + bw_bar // 2, by_bar + 42), 2)
+            pygame.draw.rect(self.screen, PALETTE["solar_gold"], bar_r, 2)
+            hp_txt = self._font_sm.render(f"{int(boss.hp)} / {int(boss.max_hp)}", True, PALETTE["vellum"])
+            self.screen.blit(hp_txt, (w // 2 - hp_txt.get_width() // 2, by_bar + 25))
+
         if self.world.item_banner is not None:
             b_title, b_sub, _ = self.world.item_banner
             bt = self._font_lg.render(b_title, True, PALETTE["solar_gold"])
@@ -314,8 +334,8 @@ class FPSGame:
             self.screen.blit(bt, (br.centerx - bt.get_width() // 2, br.top + 8))
             self.screen.blit(bs, (br.centerx - bs.get_width() // 2, br.top + 38))
 
-        # Top-Right: 3D Arena Minimap + ULTRAKILL Style Meter beneath it!
-        cell = 8
+        # Top-Right: 3D Arena Minimap (auto-scaled for extended 28x28 lairs!) + ULTRAKILL Style Meter
+        cell = 6 if self.world.w >= 24 else 8
         mw = self.world.w * cell
         mh = self.world.h * cell
         mx0 = w - mw - 20
@@ -360,35 +380,42 @@ class FPSGame:
             fs = self._font_sm.render(ftxt, True, PALETTE["parchment"])
             self.screen.blit(fs, (st_r.left + 8, st_r.top + 52 + f_idx * 18))
 
-        # Bottom-Center: Spell Hotbar (1-6)
-        slot_w, slot_h, gap = 82, 54, 8
-        total_w = len(_SPELL_ORDER) * slot_w + (len(_SPELL_ORDER) - 1) * gap
+        # Bottom-Center: Customizable Spell Build Hotbar (1-6)
+        slot_w, slot_h, gap = 86, 56, 8
+        total_w = 6 * slot_w + 5 * gap
         sx0 = w // 2 - total_w // 2
         sy0 = h - slot_h - 24
         eq = self.world.equipped_spell
-        for i, sid in enumerate(_SPELL_ORDER):
+        for i in range(6):
+            sid = self.world.spell_slots[i] if i < len(self.world.spell_slots) else None
             sr = pygame.Rect(sx0 + i * (slot_w + gap), sy0, slot_w, slot_h)
-            unlocked = sid in self.world.unlocked_spells
-            is_eq = sid == eq
-            pygame.draw.rect(self.screen, (36, 30, 26) if is_eq else (18, 16, 20), sr)
-            pygame.draw.rect(self.screen, PALETTE["solar_gold"] if is_eq else PALETTE["slate_etch"], sr, 2 if is_eq else 1)
+            unlocked = sid is not None and sid in self.world.unlocked_spells
+            is_eq = unlocked and sid == eq
+            accent = SPELL_META[sid][2] if (sid is not None and sid in SPELL_META) else PALETTE["slate_etch"]
+            pygame.draw.rect(self.screen, (36, 30, 32) if is_eq else (18, 16, 20), sr)
+            pygame.draw.rect(self.screen, accent if is_eq else PALETTE["slate_etch"], sr, 2 if is_eq else 1)
             self.screen.blit(self._font_sm.render(str(i + 1), True, PALETTE["ash_light"]), (sr.left + 5, sr.top + 3))
-            label = SPELL_CATALOG[sid].name.split()[0] if unlocked else "???"
+            if unlocked and sid is not None:
+                pygame.draw.circle(self.screen, accent, (sr.right - 12, sr.top + 12), 5)
+                label = SPELL_CATALOG[sid].name.split(",")[0].split()[0]
+            else:
+                label = "Empty"
             lbl_s = self._font_sm.render(label, True, PALETTE["vellum"] if unlocked else PALETTE["slate_etch"])
-            self.screen.blit(lbl_s, (sr.centerx - lbl_s.get_width() // 2, sr.centery - 2))
+            self.screen.blit(lbl_s, (sr.centerx - lbl_s.get_width() // 2, sr.centery + 2))
 
-        # Active notifications
+        # Active notifications (shifted below Boss Health Bar when boss is active)
+        notif_y0 = 84 if boss is not None else 28
         for idx, (msg, _) in enumerate(self.quests.notifications[:3]):
             ns = self._font_md.render(msg, True, PALETTE["solar_gold"])
             bx = w // 2 - ns.get_width() // 2 - 14
-            by = 28 + idx * 34
+            by = notif_y0 + idx * 34
             pygame.draw.rect(self.screen, (18, 16, 20), (bx, by, ns.get_width() + 28, 28))
             pygame.draw.rect(self.screen, PALETTE["solar_gold"], (bx, by, ns.get_width() + 28, 28), 1)
             self.screen.blit(ns, (bx + 14, by + 4))
 
         # Bottom controls hint
         hint = self._font_sm.render(
-            "WASD Move | Ctrl Slide/Slam | LMB Strike/Parry | RMB Cast | Shift Dash | Space Jump | 1-6 Spells | C Wardrobe",
+            "WASD Move | Ctrl Slide/Slam | LMB Strike/Parry | RMB Cast | 1-6 Spells | [T] Grimoire Build Tome | [C] Wardrobe",
             True,
             PALETTE["ash_light"],
         )
@@ -415,23 +442,7 @@ class FPSGame:
             t = self._font_lg.render("PAUSED — [ESC] Resume  |  [C] Customize Character", True, PALETTE["parchment"])
             self.screen.blit(t, (SCREEN_WIDTH // 2 - t.get_width() // 2, SCREEN_HEIGHT // 2 - 16))
         elif self.mode == "grimoire":
-            veil = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
-            veil.fill((*PALETTE["ink_void"], 195))
-            self.screen.blit(veil, (0, 0))
-            y = 90
-            hdr = self._font_lg.render("GRIMOIRE & QUESTS  [TAB to close]", True, PALETTE["solar_gold"])
-            self.screen.blit(hdr, (SCREEN_WIDTH // 2 - hdr.get_width() // 2, y))
-            y += 54
-            for q in self.quests.quests.values():
-                st = "COMPLETED" if q.completed else "ACTIVE"
-                qs = self._font_md.render(f"[{st}] {q.title} — {q.summary}", True, PALETTE["parchment"])
-                self.screen.blit(qs, (120, y))
-                y += 28
-                for obj in q.objectives:
-                    os_ = self._font_sm.render(f"   - {obj.description} ({obj.current_count}/{obj.required_count})", True, PALETTE["ash_light"])
-                    self.screen.blit(os_, (136, y))
-                    y += 22
-                y += 14
+            self.tome_ui.draw(self.screen, self.world, self.quests, self.renderer._item_sprites)
 
     def run(self, headless_frames: Optional[int] = None, screenshot_path: Optional[str] = None) -> None:
         frames = 0

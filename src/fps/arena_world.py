@@ -18,100 +18,132 @@ from src.magic.quests import QuestSystem
 from src.magic.spells import SPELL_CATALOG
 
 
-# 4 Distinct Closed Gothic Dungeon Layouts (real architectural variety per layer!)
-# 0=open, 1=ashlar stone, 2=fluted pillar, 3=ossuary skull wall, 4=scriptorium bookshelf, 5=iron gate
+# 4 Extended Closed Gothic Cathedral Lairs (28x28 — grand nave, relic chapels & Boss Sanctum!)
+# 0=open, 1=ashlar stone, 2=fluted pillar, 3=ossuary skull wall, 4=scriptorium bookshelf, 5=stained glass, 6=boss altar wall
 LAYER_LAYOUTS: list[list[str]] = [
-    # Layer I: Nave of Ash — Vaulted pillared cathedral hall with side cloister aisles & gated alcoves
+    # Layer I: Grand Nave of Ash — Vast pillared basilica leading to the Eclipse Warden's gilded sanctum
     [
-        "11111111111111111111",
-        "13000011000011000031",
-        "10000000000000000001",
-        "10020000000000002001",
-        "13000005000050000031",
-        "13002000000000020031",
-        "10000000000000000001",
-        "10200020000002000201",
-        "10000000000000000001",
-        "11100000000000000111",
-        "10000000000000000001",
-        "10200020000002000201",
-        "10000000000000000001",
-        "13002000000000020031",
-        "13000005000050000031",
-        "10020000000000002001",
-        "10000000000000000001",
-        "10000000000000000001",
-        "13000033000033000031",
-        "11111111111111111111",
+        "1111111116666666666111111111",
+        "1500000016000000006100000051",
+        "1002002000000000000002002001",
+        "1000000000020000200000000001",
+        "1500000000000000000000000051",
+        "1110001160000000000611000111",
+        "1300000000000000000000000031",
+        "1300200002000000002000020031",
+        "1000000000000000000000000001",
+        "1500000000000000000000000051",
+        "1002000200000000000020002001",
+        "1000000000000000000000000001",
+        "1110000000000000000000000111",
+        "1400000200000000000020000041",
+        "1400000000000000000000000041",
+        "1000200000000000000000020001",
+        "1500000002000000002000000051",
+        "1000000000000000000000000001",
+        "1110000000000000000000000111",
+        "1300002000000000000002000031",
+        "1300000000000000000000000031",
+        "1000000002000000002000000001",
+        "1500000000000000000000000051",
+        "1002000000000000000000002001",
+        "1000000000000000000000000001",
+        "1300000000000000000000000031",
+        "1330000055000000005500000331",
+        "1111111111111111111111111111",
     ],
-    # Layer II: Sunken Scriptorium — Labyrinthine chained-bookshelf stacks & archive corridors
+    # Layer II: Sunken Scriptorium — Vast archive cloister with chained bookshelves & Boss Library
     [
-        "11111111111111111111",
-        "14400004400440000441",
-        "14000000000000000041",
-        "10044004000040044001",
-        "10040000000000004001",
-        "10000020000002000001",
-        "14000000044000000041",
-        "14044000000000044041",
-        "10000005000050000001",
-        "10000000000000000001",
-        "10000000000000000001",
-        "10000005000050000001",
-        "14044000000000044041",
-        "14000000044000000041",
-        "10000020000002000001",
-        "10040000000000004001",
-        "10044000000000044001",
-        "14000000000000000041",
-        "14400004400440000441",
-        "11111111111111111111",
+        "1111111116666666666111111111",
+        "1440000060000000000600000441",
+        "1400000000020000200000000041",
+        "1004400000000000000000044001",
+        "1004000000000000000000004001",
+        "1500000440000000000440000051",
+        "1000000000000000000000000001",
+        "1400440000020000200000440041",
+        "1400000000000000000000000041",
+        "1000000440000000000440000001",
+        "1500200000000000000000020051",
+        "1000000000000000000000000001",
+        "1440000044000000004400000441",
+        "1000000000000000000000000001",
+        "1000440000000000000000440001",
+        "1500000000020000200000000051",
+        "1000000000000000000000000001",
+        "1400440004400000044000440041",
+        "1400000000000000000000000041",
+        "1000000000000000000000000001",
+        "1500200000000000000000020051",
+        "1000000440000000000440000001",
+        "1004000000000000000000004001",
+        "1004400000000000000000044001",
+        "1400000000000000000000000041",
+        "1440000055000000005500000441",
+        "1440000000000000000000000441",
+        "1111111111111111111111111111",
     ],
-    # Layer III: Belfry Catacombs — Concentric octagonal stone rings & ambush buttresses
+    # Layer III: Belfry of Eclipses — Concentric vaulted rings & sunlit stained-glass transepts
     [
-        "11111111111111111111",
-        "11100000000000000111",
-        "11000200000000200011",
-        "10001110000001110001",
-        "10010000000000001001",
-        "10010002000020001001",
-        "10000000000000000001",
-        "10200050000005000201",
-        "10000000000000000001",
-        "10000000022000000001",
-        "10000000000000000001",
-        "10200050000005000201",
-        "10000000000000000001",
-        "10010002000020001001",
-        "10010000000000001001",
-        "10001110000001110001",
-        "11000000000000000011",
-        "11000000000000000011",
-        "11100000000000000111",
-        "11111111111111111111",
+        "1111111116666666666111111111",
+        "1150000060000000000600000511",
+        "1500020000000000000000200051",
+        "1000000000200000020000000001",
+        "1001100000000000000000011001",
+        "1001000000000000000000001001",
+        "1500000200000000000020000051",
+        "1000000000000000000000000001",
+        "1002000005500000055000002001",
+        "1000000000000000000000000001",
+        "1500000000002002000000000051",
+        "1000011000000000000001100001",
+        "1000010000000000000000100001",
+        "1000000000000000000000000001",
+        "1500000000000000000000000051",
+        "1000010000000000000000100001",
+        "1000011000000000000001100001",
+        "1000000000002002000000000001",
+        "1002000005500000055000002001",
+        "1000000000000000000000000001",
+        "1500000200000000000020000051",
+        "1001000000000000000000001001",
+        "1001100000000000000000011001",
+        "1000000000000000000000000001",
+        "1500020000000000000000200051",
+        "1150000000000000000000000511",
+        "1110000055000000005500000111",
+        "1111111111111111111111111111",
     ],
-    # Layer IV: Abyssal Ossuary — Skull-walled bone crypts & iron-barred relic cells
+    # Layer IV: Abyssal Ossuary — Colossal skull-lined crypts & twin-sovereign boss cathedral
     [
-        "11111111111111111111",
-        "13330003300330003331",
-        "13000000000000000031",
-        "13055000000000055031",
-        "10050003000030005001",
-        "10000000000000000001",
-        "13003000055000030031",
-        "13000000000000000031",
-        "13300020000002000331",
-        "10000000000000000001",
-        "10000000000000000001",
-        "13300020000002000331",
-        "13000000000000000031",
-        "13003000055000030031",
-        "10000000000000000001",
-        "10050000000000005001",
-        "13055000000000055031",
-        "13000000000000000031",
-        "13330003300330003331",
-        "11111111111111111111",
+        "1111111116666666666111111111",
+        "1333000060000000000600003331",
+        "1300000000020000200000000031",
+        "1300330000000000000000330031",
+        "1000300000000000000000030001",
+        "1500000033000000003300000051",
+        "1000000000000000000000000001",
+        "1300200000000000000000020031",
+        "1300000000020000200000000031",
+        "1000000330000000000330000001",
+        "1500000000000000000000000051",
+        "1330002000000000000002000331",
+        "1000000000000000000000000001",
+        "1000000000000000000000000001",
+        "1500000000000000000000000051",
+        "1330002000000000000002000331",
+        "1000000000000000000000000001",
+        "1000000330000000000330000001",
+        "1300000000020000200000000031",
+        "1300200000000000000000020031",
+        "1500000000000000000000000051",
+        "1000300000000000000000030001",
+        "1300330000000000000000330031",
+        "1300000000000000000000000031",
+        "1330000055000000005500000331",
+        "1333000000000000000000003331",
+        "1333000000000000000000003331",
+        "1111111111111111111111111111",
     ],
 ]
 ARENA_LAYOUT = LAYER_LAYOUTS[0]
@@ -194,6 +226,10 @@ class ArenaEnemy:
     z: float = 0.0
     vz: float = 0.0
     is_boss: bool = False
+    boss_name: str = ""
+    boss_title: str = ""
+    phase: int = 1
+    pattern_idx: int = 0
     hurt_timer: float = 0.0
     burn_timer: float = 0.0
     attack_cd: float = 0.8
@@ -249,6 +285,8 @@ class ArenaProjectile:
     orbit_angle: float = 0.0
     orbit_radius: float = 1.6
     parried: bool = False
+    secondary_color: tuple[int, int, int] = (255, 224, 140)
+    glow_color: tuple[int, int, int] = (140, 220, 255)
     trail: list[tuple[float, float, float]] = field(default_factory=list)
 
 
@@ -286,8 +324,8 @@ class ArenaWorld:
         self._rng = random.Random(42)
 
         # Player 3D kinetic state
-        self.player_x: float = 10.0
-        self.player_y: float = 16.5
+        self.player_x: float = 14.0
+        self.player_y: float = 24.5
         self.player_z: float = 0.0
         self.player_vz: float = 0.0
         self.player_yaw: float = -math.pi * 0.5
@@ -306,11 +344,12 @@ class ArenaWorld:
         self.is_slamming: bool = False
         self.slam_flash_timer: float = 0.0
 
-        # Loadout & spellbook
+        # Loadout & spellbook (customizable 6-slot build hotbar!)
         self.active_weapon: WeaponType = WeaponType.DAGGER
         self.active_enchantment: EnchantmentType = EnchantmentType.EMBER
         self.unlocked_enchantments: list[EnchantmentType] = [EnchantmentType.NONE, EnchantmentType.EMBER]
         self.unlocked_spells: list[SpellId] = [SpellId.LUMINOUS_QUILL]
+        self.spell_slots: list[Optional[SpellId]] = [SpellId.LUMINOUS_QUILL, None, None, None, None, None]
         self.equipped_spell_idx: int = 0
         self.spell_cooldowns: dict[SpellId, float] = {sid: 0.0 for sid in SpellId}
 
@@ -355,15 +394,15 @@ class ArenaWorld:
         return LAYERS[self.layer_index % len(LAYERS)][1]
 
     def _build_elevation_map(self) -> np.ndarray:
-        """Multi-elevation cathedral floor heights (sunken pit, main nave, elevated balconies)."""
+        """Multi-elevation cathedral floor heights for 28x28 lairs (balconies, boss dais, central crypt)."""
         fh = np.zeros((self.h, self.w), dtype=np.float32)
-        # Elevated western & eastern choir balconies
-        fh[3:17, 1:4] = 0.55
-        fh[3:17, 16:19] = 0.55
-        # High northern altar sanctum dais
-        fh[1:5, 6:14] = 0.45
-        # Sunken central ossuary pit
-        fh[8:12, 7:13] = -0.25
+        # Elevated western & eastern cloister balconies
+        fh[4:24, 1:5] = 0.45
+        fh[4:24, 23:27] = 0.45
+        # Grand Northern Boss Sanctum dais
+        fh[1:6, 9:19] = 0.40
+        # Sunken central nave pit
+        fh[11:17, 10:18] = -0.20
         return fh
 
     def floor_height_at(self, x: float, y: float) -> float:
@@ -375,44 +414,82 @@ class ArenaWorld:
         self.layer_index = layer_idx % len(LAYERS)
         self.grid = np.array([[int(ch) for ch in row] for row in LAYER_LAYOUTS[self.layer_index]], dtype=np.int32)
         self.h, self.w = self.grid.shape
+        self.floor_heights = self._build_elevation_map()
         self.descent_gate = None
-        scale = 1.0 + layer_idx * 0.28
+        scale = 1.0 + layer_idx * 0.30
+
+        # Regular gothic garrison across the expanded 28x28 cathedral nave & side chapels
         self.enemies = [
-            ArenaEnemy("ink_wraith", 6.5, 12.5, 55.0 * scale, 55.0 * scale, 1.9, 10.0),
-            ArenaEnemy("ink_wraith", 13.5, 12.5, 55.0 * scale, 55.0 * scale, 1.9, 10.0),
-            ArenaEnemy("gargoyle", 4.5, 7.5, 65.0 * scale, 65.0 * scale, 2.6, 12.0, z=0.9),
-            ArenaEnemy("gargoyle", 15.5, 7.5, 65.0 * scale, 65.0 * scale, 2.6, 12.0, z=0.9),
-            ArenaEnemy("censer_knight", 7.5, 5.5, 110.0 * scale, 110.0 * scale, 1.6, 18.0),
-            ArenaEnemy("censer_knight", 12.5, 5.5, 110.0 * scale, 110.0 * scale, 1.6, 18.0),
-            ArenaEnemy("eclipse_warden", 10.0, 3.2, 260.0 * scale, 260.0 * scale, 1.8, 22.0, is_boss=True),
-            ArenaEnemy("hollow_engraver", 10.0, 9.8, 280.0 * scale, 280.0 * scale, 1.5, 24.0, is_boss=True),
+            ArenaEnemy("ink_wraith", 8.5, 19.5, 58.0 * scale, 58.0 * scale, 2.0, 10.0),
+            ArenaEnemy("ink_wraith", 19.5, 19.5, 58.0 * scale, 58.0 * scale, 2.0, 10.0),
+            ArenaEnemy("gargoyle", 6.5, 14.5, 72.0 * scale, 72.0 * scale, 2.7, 12.0, z=0.9),
+            ArenaEnemy("gargoyle", 21.5, 14.5, 72.0 * scale, 72.0 * scale, 2.7, 12.0, z=0.9),
+            ArenaEnemy("censer_knight", 10.5, 11.5, 120.0 * scale, 120.0 * scale, 1.7, 18.0),
+            ArenaEnemy("censer_knight", 17.5, 11.5, 120.0 * scale, 120.0 * scale, 1.7, 18.0),
+            ArenaEnemy("censer_knight", 14.0, 15.5, 120.0 * scale, 120.0 * scale, 1.7, 18.0),
         ]
 
-        # Spawn 3 Isaac Treasure Pedestals per layer with uncollected relics
+        # Dedicated Multi-Phase Boss Fight per Layer in the Grand Northern Boss Sanctum!
+        if self.layer_index == 0:
+            self.enemies.append(
+                ArenaEnemy(
+                    "eclipse_warden", 14.0, 4.0, 420.0 * scale, 420.0 * scale, 1.9, 22.0,
+                    is_boss=True, boss_name="THE ECLIPSE WARDEN", boss_title="Herald of the Black Sun",
+                )
+            )
+        elif self.layer_index == 1:
+            self.enemies.append(
+                ArenaEnemy(
+                    "hollow_engraver", 14.0, 4.0, 480.0 * scale, 480.0 * scale, 1.8, 24.0,
+                    is_boss=True, boss_name="THE HOLLOW ENGRAVER", boss_title="Archivist of Cursed Copperplates",
+                )
+            )
+        elif self.layer_index == 2:
+            self.enemies.append(
+                ArenaEnemy(
+                    "censer_knight", 14.0, 4.0, 540.0 * scale, 540.0 * scale, 2.1, 26.0,
+                    is_boss=True, boss_name="ARCH-CENSER INQUISITOR", boss_title="Pyre-Bearer of the Belfry",
+                )
+            )
+        else:
+            self.enemies.append(
+                ArenaEnemy(
+                    "eclipse_warden", 11.5, 4.0, 460.0 * scale, 460.0 * scale, 1.9, 24.0,
+                    is_boss=True, boss_name="ECLIPSE SOVEREIGN", boss_title="Twin Lord of Sun & Abyss",
+                )
+            )
+            self.enemies.append(
+                ArenaEnemy(
+                    "hollow_engraver", 16.5, 4.0, 460.0 * scale, 460.0 * scale, 1.8, 24.0,
+                    is_boss=True, boss_name="ABYSSAL ENGRAVER", boss_title="Twin Lord of Sun & Abyss",
+                )
+            )
+
+        # Spawn 4 Isaac Treasure Pedestals per layer with uncollected 3D relics
         owned_ids = {r.id for r in self.relics}
         pool = [r for r in RELIC_CATALOG.values() if r.id not in owned_ids]
-        if len(pool) < 3:
+        if len(pool) < 4:
             pool = list(RELIC_CATALOG.values())
         self._rng.shuffle(pool)
-        spots = [(7.5, 14.5), (12.5, 14.5), (10.0, 6.0)]
+        spots = [(10.5, 21.5), (17.5, 21.5), (4.5, 13.5), (23.5, 13.5)]
         self.pedestals = [RelicPedestal(pool[i % len(pool)], sx, sy) for i, (sx, sy) in enumerate(spots)]
-        self.player_x, self.player_y = 10.0, 16.5
+        self.player_x, self.player_y = 14.0, 24.5
         self.player_z = self.floor_height_at(self.player_x, self.player_y)
         self.player_vz = 0.0
 
     def _spawn_tomes(self) -> list[ArenaTome]:
         return [
-            ArenaTome("tome_gale_sigil", "Tome of Gale Sigil", 3.5, 15.5, spell_id=SpellId.GALE_SIGIL),
-            ArenaTome("tome_iron_bramble", "Tome of Iron Bramble", 16.5, 15.5, spell_id=SpellId.IRON_BRAMBLE),
-            ArenaTome("tome_aegis_halo", "Tome of Aegis Halo", 10.0, 13.5, spell_id=SpellId.AEGIS_HALO),
-            ArenaTome("item_solar_lens_1", "Eclipsed Solar Lens I", 2.5, 4.5, quest_item="solar_lens"),
-            ArenaTome("item_solar_lens_2", "Eclipsed Solar Lens II", 17.5, 4.5, quest_item="solar_lens"),
-            ArenaTome("item_forbidden_plate_1", "Forbidden Plate I", 2.5, 11.5, quest_item="forbidden_plate"),
-            ArenaTome("item_forbidden_plate_2", "Forbidden Plate II", 17.5, 11.5, quest_item="forbidden_plate"),
+            ArenaTome("tome_gale_sigil", "Tome of Gale Sigil", 6.5, 22.5, spell_id=SpellId.GALE_SIGIL),
+            ArenaTome("tome_iron_bramble", "Tome of Iron Bramble", 21.5, 22.5, spell_id=SpellId.IRON_BRAMBLE),
+            ArenaTome("tome_aegis_halo", "Tome of Aegis Halo", 14.0, 18.5, spell_id=SpellId.AEGIS_HALO),
+            ArenaTome("item_solar_lens_1", "Eclipsed Solar Lens I", 3.5, 6.5, quest_item="solar_lens"),
+            ArenaTome("item_solar_lens_2", "Eclipsed Solar Lens II", 24.5, 6.5, quest_item="solar_lens"),
+            ArenaTome("item_forbidden_plate_1", "Forbidden Plate I", 3.5, 16.5, quest_item="forbidden_plate"),
+            ArenaTome("item_forbidden_plate_2", "Forbidden Plate II", 24.5, 16.5, quest_item="forbidden_plate"),
         ]
 
     def _spawn_props(self) -> list[dict]:
-        coords = [(7.5, 15.5), (12.5, 15.5), (5.5, 9.5), (14.5, 9.5), (7.5, 3.5), (12.5, 3.5)]
+        coords = [(10.5, 22.5), (17.5, 22.5), (8.5, 13.5), (19.5, 13.5), (10.5, 5.5), (17.5, 5.5)]
         return [{"kind": "candelabra", "x": x, "y": y} for x, y in coords]
 
     def collect_relic(self, relic: IsaacRelic) -> None:
@@ -436,8 +513,7 @@ class ArenaWorld:
 
     def unlock_all_showcase(self) -> None:
         for sid in SpellId:
-            if sid not in self.unlocked_spells:
-                self.unlocked_spells.append(sid)
+            self.unlock_spell(sid)
         for ench in EnchantmentType:
             if ench not in self.unlocked_enchantments:
                 self.unlocked_enchantments.append(ench)
@@ -450,8 +526,32 @@ class ArenaWorld:
     def unlock_spell(self, spell_id: SpellId) -> bool:
         if spell_id not in self.unlocked_spells:
             self.unlocked_spells.append(spell_id)
+            if spell_id not in self.spell_slots:
+                for i, cur in enumerate(self.spell_slots):
+                    if cur is None:
+                        self.spell_slots[i] = spell_id
+                        break
             return True
         return False
+
+    def assign_spell_to_slot(self, slot: int, spell_id: SpellId) -> None:
+        if 0 <= slot < len(self.spell_slots) and spell_id in self.unlocked_spells:
+            self.spell_slots[slot] = spell_id
+            self.equipped_spell_idx = self.unlocked_spells.index(spell_id)
+
+    def select_slot(self, slot: int) -> None:
+        if 0 <= slot < len(self.spell_slots):
+            sid = self.spell_slots[slot]
+            if sid is not None and sid in self.unlocked_spells:
+                self.equipped_spell_idx = self.unlocked_spells.index(sid)
+
+    @property
+    def active_boss(self) -> Optional[ArenaEnemy]:
+        """Return the closest alive boss in the lair for the Boss Health Bar HUD."""
+        bosses = [e for e in self.enemies if e.is_boss and not e.dead]
+        if not bosses:
+            return None
+        return min(bosses, key=lambda b: math.hypot(b.x - self.player_x, b.y - self.player_y))
 
     def unlock_enchantment(self, ench: EnchantmentType) -> None:
         if ench not in self.unlocked_enchantments:
@@ -623,16 +723,28 @@ class ArenaWorld:
             # Ipecac ballistic mortar arc!
             pitch_vz += 3.6
             gravity = 9.8
+            sec_col = (255, 198, 64)
+            glow_col = (140, 255, 110)
         elif spell_id == SpellId.LUMINOUS_QUILL:
             # Corkscrew helical ink-lance!
-            helix_amp = 0.24
+            helix_amp = 0.28
+            sec_col = (110, 232, 255)
+            glow_col = (255, 224, 128)
         elif spell_id == SpellId.IRON_BRAMBLE:
             # Ground-hugging thorn eruption wave!
-            start_z = self.floor_height_at(self.player_x, self.player_y) - 0.15
+            start_z = self.floor_height_at(self.player_x, self.player_y) - 0.10
             pitch_vz = 0.0
+            sec_col = (255, 120, 48)
+            glow_col = (232, 42, 92)
         elif spell_id == SpellId.GALE_SIGIL:
             # Rising cyclone vortex!
             pitch_vz += 1.6
+            helix_amp = 0.34
+            sec_col = (72, 245, 200)
+            glow_col = (150, 220, 255)
+        else:
+            sec_col = (224, 130, 255)
+            glow_col = (255, 210, 110)
 
         for i in range(count):
             off = (i - (count - 1) * 0.5) * spread
@@ -647,7 +759,7 @@ class ArenaWorld:
                     vy=math.sin(a) * speed,
                     damage=damage,
                     radius=0.35 * self.synergy.proj_scale,
-                    remaining=1.9 if not self.synergy.orbiting else 2.6,
+                    remaining=2.0 if not self.synergy.orbiting else 2.8,
                     source="player",
                     color=PALETTE["solar_gold"] if self.synergy.homing else color,
                     spell_id=spell_id,
@@ -662,6 +774,8 @@ class ArenaWorld:
                     orbiting=self.synergy.orbiting,
                     orbit_angle=a,
                     orbit_radius=1.5 + i * 0.25,
+                    secondary_color=sec_col,
+                    glow_color=glow_col,
                     trail=[(sx, sy, start_z)],
                 )
             )
@@ -765,6 +879,24 @@ class ArenaWorld:
         if ench == EnchantmentType.EMBER:
             enemy.burn_timer = 3.0
         airborne = self.player_z > self.floor_height_at(self.player_x, self.player_y) + 0.35 or enemy.z > 0.35
+        # Phase 2 Boss Enrage Transition at 50% HP!
+        if enemy.is_boss and enemy.phase == 1 and enemy.hp > 0.0 and enemy.hp <= enemy.max_hp * 0.5:
+            enemy.phase = 2
+            enemy.speed *= 1.25
+            self.explosions.append(ExplosionBurst(enemy.x, enemy.y, 4.5, PALETTE["solar_gold"], 0.55, 0.55))
+            self.quests.add_notification(f"{enemy.boss_name or 'BOSS'} ENTERS PHASE II!", 3.2)
+            # Radial Phase-2 shockwave ring of multicolor orbs
+            for i in range(10):
+                ang = i * (math.tau / 10.0)
+                self.projectiles.append(
+                    ArenaProjectile(
+                        enemy.x, enemy.y, math.cos(ang) * 5.8, math.sin(ang) * 5.8,
+                        enemy.damage * 0.7, 0.30, 2.8, "enemy",
+                        (255, 196, 62), secondary_color=(236, 48, 92), glow_color=(255, 240, 170),
+                        trail=[(enemy.x, enemy.y, 0.2)],
+                    )
+                )
+
         if enemy.hp <= 0.0:
             enemy.dead = True
             # ULTRAKILL Blood-Fuel: close-range kills heal HP!
@@ -957,23 +1089,32 @@ class ArenaWorld:
                 if e.windup_timer <= 0.0:
                     e.attack_anim_timer = 0.25
                     e.anim_state = "attack"
-                    if dist <= 2.1:
+                    if dist <= 2.3 and not e.is_boss:
                         self._damage_player(e.damage)
                         e.attack_cd = 1.25
+                    elif e.is_boss:
+                        self._fire_boss_pattern(e, dx, dy, dist)
+                        e.attack_cd = 1.35 if e.phase >= 2 else 1.85
                     else:
-                        col = PALETTE["solar_gold"] if e.kind == "eclipse_warden" else PALETTE["abyss_crimson"]
+                        col = (210, 72, 245) if e.kind == "ink_wraith" else PALETTE["abyss_crimson"]
                         d_safe = max(0.01, dist)
                         self.projectiles.append(
-                            ArenaProjectile(e.x, e.y, (dx / d_safe) * 6.4, (dy / d_safe) * 6.4, e.damage * 0.75, 0.25, 2.4, "enemy", col)
+                            ArenaProjectile(
+                                e.x, e.y, (dx / d_safe) * 6.8, (dy / d_safe) * 6.8,
+                                e.damage * 0.75, 0.28, 2.5, "enemy", col,
+                                secondary_color=(255, 148, 62), glow_color=(255, 220, 180),
+                                helix_amp=0.16 if e.kind == "ink_wraith" else 0.0,
+                                trail=[(e.x, e.y, 0.2)],
+                            )
                         )
-                        e.attack_cd = 1.85 if e.is_boss else 2.4
+                        e.attack_cd = 2.3
                 continue
 
             if e.hurt_timer > 0.0:
                 e.anim_state = "hurt"
             elif e.attack_anim_timer > 0.0:
                 e.anim_state = "attack"
-            elif 1.85 < dist < 13.5:
+            elif 1.85 < dist < (19.0 if e.is_boss else 14.5):
                 e.anim_state = "walk"
                 nx = e.x + (dx / dist) * e.speed * dt
                 ny = e.y + (dy / dist) * e.speed * dt
@@ -984,15 +1125,17 @@ class ArenaWorld:
             else:
                 e.anim_state = "idle"
 
-            if dist <= 1.95 and e.attack_cd <= 0.0:
-                e.windup_timer = 0.38
-            elif 3.2 < dist < 10.5 and e.attack_cd <= 0.0 and e.kind in ("ink_wraith", "eclipse_warden", "hollow_engraver"):
-                e.windup_timer = 0.45
+            if dist <= 2.2 and e.attack_cd <= 0.0:
+                e.windup_timer = 0.36
+            elif 2.4 < dist < (16.5 if e.is_boss else 11.5) and e.attack_cd <= 0.0 and (
+                e.is_boss or e.kind in ("ink_wraith", "eclipse_warden", "hollow_engraver")
+            ):
+                e.windup_timer = 0.42 if e.is_boss else 0.46
 
         # Layer Clear -> Open Golden Descent Gate to next deeper ULTRAKILL Layer!
         if alive_enemies == 0 and self.descent_gate is None:
-            self.descent_gate = (10.0, 2.5)
-            self.quests.add_notification(f"LAYER CLEARED! Enter the Descent Gate north to descend deeper!", 4.5)
+            self.descent_gate = (14.0, 2.5)
+            self.quests.add_notification("LAYER CLEARED! Enter the Descent Gate north to descend deeper!", 4.5)
             self.style.add("+LAYER CLEARED", 400.0)
 
         if self.descent_gate is not None:
@@ -1003,6 +1146,54 @@ class ArenaWorld:
                 self.quests.add_notification(f"DESCENDED TO {self.layer_title}", 3.5)
 
         self.quests.update(dt)
+
+    def _fire_boss_pattern(self, boss: ArenaEnemy, dx: float, dy: float, dist: float) -> None:
+        """Multi-pattern telegraphed boss attacks (parryable multicolor volleys, novas, spirals)."""
+        base_ang = math.atan2(dy, dx)
+        pat = boss.pattern_idx % 3
+        boss.pattern_idx += 1
+
+        if pat == 0:
+            # Aimed fan spread (3 orbs in Phase 1, 5 orbs in Phase 2)
+            n = 5 if boss.phase >= 2 else 3
+            for i in range(n):
+                ang = base_ang + (i - (n - 1) * 0.5) * 0.24
+                self.projectiles.append(
+                    ArenaProjectile(
+                        boss.x, boss.y, math.cos(ang) * 7.2, math.sin(ang) * 7.2,
+                        boss.damage * 0.72, 0.32, 2.8, "enemy",
+                        (255, 200, 56) if boss.kind == "eclipse_warden" else (232, 48, 128),
+                        secondary_color=(255, 96, 48), glow_color=(128, 224, 255),
+                        helix_amp=0.18, helix_phase=i * 1.2,
+                        trail=[(boss.x, boss.y, 0.3)],
+                    )
+                )
+        elif pat == 1:
+            # Radial Nova Ring (8 orbs in Phase 1, 12 orbs in Phase 2)
+            n = 12 if boss.phase >= 2 else 8
+            for i in range(n):
+                ang = base_ang + i * (math.tau / n)
+                self.projectiles.append(
+                    ArenaProjectile(
+                        boss.x, boss.y, math.cos(ang) * 5.6, math.sin(ang) * 5.6,
+                        boss.damage * 0.65, 0.28, 3.0, "enemy",
+                        (182, 74, 255), secondary_color=(255, 190, 68), glow_color=(255, 100, 140),
+                        trail=[(boss.x, boss.y, 0.25)],
+                    )
+                )
+        else:
+            # Heavy ballistic mortar / twin spiral lance
+            for s in (-1, 1):
+                ang = base_ang + s * 0.14
+                self.projectiles.append(
+                    ArenaProjectile(
+                        boss.x, boss.y, math.cos(ang) * 8.2, math.sin(ang) * 8.2,
+                        boss.damage * 0.85, 0.36, 2.6, "enemy",
+                        (255, 86, 52), secondary_color=(255, 228, 110), glow_color=(240, 64, 160),
+                        vz=2.2, gravity=4.8, scale=1.3,
+                        trail=[(boss.x, boss.y, 0.5)],
+                    )
+                )
 
     def _damage_player(self, dmg: float) -> None:
         if self.invuln_timer > 0.0:
@@ -1017,5 +1208,5 @@ class ArenaWorld:
         if self.hp <= 0.0:
             self.hp = self.max_hp
             self.mana = self.max_mana
-            self.player_x, self.player_y = 10.0, 16.5
+            self.player_x, self.player_y = 14.0, 24.5
             self.quests.add_notification("Re-etched at the Cathedral Nave", 3.0)

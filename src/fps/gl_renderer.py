@@ -30,6 +30,17 @@ from src.fps.item_meshes import (
     build_solar_halo_mesh,
     decimate_watertight,
 )
+from src.fps.textures import (
+    make_ashlar_wall_tex,
+    make_bookshelf_tex,
+    make_boss_altar_wall_tex,
+    make_floor_flagstone_tex,
+    make_mob_armor_tex,
+    make_ossuary_tex,
+    make_pillar_tex,
+    make_stained_glass_tex,
+    make_vaulted_ceiling_tex,
+)
 
 _MODELS_DIR = Path(__file__).resolve().parents[2] / "assets" / "models"
 _VFX_DIR = Path(__file__).resolve().parents[2] / "assets" / "vfx"
@@ -60,6 +71,8 @@ uniform int u_anim_mode; // 0=static, 1=walk, 2=windup, 3=attack, 4=hurt, 5=hove
 
 out vec3 v_world_pos;
 out vec3 v_world_norm;
+out vec3 v_local_pos;
+out vec3 v_local_norm;
 out vec2 v_uv;
 
 void main() {
@@ -99,6 +112,8 @@ void main() {
     vec4 wp = u_model * vec4(p, 1.0);
     v_world_pos = wp.xyz;
     v_world_norm = normalize(mat3(u_model) * n);
+    v_local_pos = in_pos;
+    v_local_norm = normalize(in_norm);
     v_uv = in_uv;
     gl_Position = u_proj * u_view * wp;
 }
@@ -108,10 +123,12 @@ _DORE_FRAG = """
 #version 330
 in vec3 v_world_pos;
 in vec3 v_world_norm;
+in vec3 v_local_pos;
+in vec3 v_local_norm;
 in vec2 v_uv;
 
 uniform sampler2D u_tex;
-uniform int u_use_tex;
+uniform int u_use_tex; // 0=solid, 1=UV tex, 2=seam-free triplanar 3D mob/prop tex
 uniform vec3 u_base_color;
 uniform vec3 u_emissive;
 uniform vec3 u_cam_pos;
@@ -122,6 +139,15 @@ uniform float u_sun_boost;
 uniform float u_hatch_strength;
 
 out vec4 f_color;
+
+vec3 sample_triplanar(vec3 lp, vec3 ln) {
+    vec3 w = pow(abs(ln) + vec3(0.001), vec3(4.0));
+    w /= (w.x + w.y + w.z);
+    vec3 tx = texture(u_tex, lp.zy * 2.2).rgb;
+    vec3 ty = texture(u_tex, lp.xz * 2.2).rgb;
+    vec3 tz = texture(u_tex, lp.xy * 2.2).rgb;
+    return tx * w.x + ty * w.y + tz * w.z;
+}
 
 void main() {
     vec3 N = normalize(v_world_norm);
@@ -138,19 +164,21 @@ void main() {
     vec3 to_cam = u_cam_pos - v_world_pos;
     float dist = length(to_cam);
     vec3 L_torch = to_cam / max(0.001, dist);
-    float atten = 1.0 / (1.0 + 0.09 * dist + 0.035 * dist * dist);
-    float diff_torch = max(dot(N, L_torch), 0.0) * atten * 1.45;
+    float atten = 1.0 / (1.0 + 0.055 * dist + 0.016 * dist * dist);
+    float diff_torch = max(dot(N, L_torch), 0.0) * atten * 1.55;
 
     // Dramatic Fresnel chiaroscuro rim highlight + ink silhouette outline
     float ndotv = clamp(dot(N, V), 0.0, 1.0);
-    float rim = pow(1.0 - ndotv, 2.6) * 0.55;
-    float ink_edge = smoothstep(0.24, 0.10, ndotv);
+    float rim = pow(1.0 - ndotv, 2.5) * 0.52;
+    float ink_edge = smoothstep(0.22, 0.09, ndotv);
 
-    float light = clamp(0.16 + diff_key * 0.65 + diff_torch + rim, 0.08, 1.45) * u_sun_boost;
+    float light = clamp(0.24 + diff_key * 0.65 + diff_torch + rim, 0.14, 1.50) * u_sun_boost;
 
     vec3 albedo = u_base_color;
     if (u_use_tex == 1) {
         albedo *= texture(u_tex, v_uv).rgb;
+    } else if (u_use_tex == 2) {
+        albedo *= sample_triplanar(v_local_pos, v_local_norm);
     }
     vec3 col = albedo * u_zone_tint * light;
 
@@ -158,21 +186,21 @@ void main() {
     if (u_hatch_strength > 0.01) {
         float lum = dot(col, vec3(0.299, 0.587, 0.114));
         vec2 sc = gl_FragCoord.xy;
-        float h1 = step(0.72, fract((sc.x + sc.y) * 0.22));
-        float h2 = step(0.75, fract((sc.x - sc.y) * 0.20));
-        float h3 = step(0.78, fract(sc.y * 0.25));
+        float h1 = step(0.74, fract((sc.x + sc.y) * 0.22));
+        float h2 = step(0.76, fract((sc.x - sc.y) * 0.20));
+        float h3 = step(0.79, fract(sc.y * 0.25));
         float shade = 1.0;
-        if (lum < 0.52) shade *= mix(1.0, 0.48, h1 * u_hatch_strength);
-        if (lum < 0.30) shade *= mix(1.0, 0.45, h2 * u_hatch_strength);
-        if (lum < 0.16) shade *= mix(1.0, 0.50, h3 * u_hatch_strength);
+        if (lum < 0.48) shade *= mix(1.0, 0.52, h1 * u_hatch_strength);
+        if (lum < 0.26) shade *= mix(1.0, 0.48, h2 * u_hatch_strength);
+        if (lum < 0.14) shade *= mix(1.0, 0.52, h3 * u_hatch_strength);
         col *= shade;
         // Crisp woodcut silhouette outline on grazing angles of 3D models
-        if (u_use_tex == 0) {
-            col = mix(col, vec3(0.04, 0.035, 0.05), ink_edge * 0.85);
+        if (u_use_tex != 1) {
+            col = mix(col, vec3(0.04, 0.035, 0.05), ink_edge * 0.78);
         }
     }
 
-    col += u_emissive * (0.45 + rim * 1.4);
+    col += u_emissive * (0.48 + rim * 1.35);
 
     // Exponential chiaroscuro ink fog
     float fog = clamp(exp(-dist * u_fog_density), 0.0, 1.0);
@@ -343,13 +371,19 @@ class ModernGL3DRenderer:
         }
         self._halo_vao = self._make_vao(_trimesh_to_vbo_data(build_solar_halo_mesh()))
         self._plate_vao = self._make_vao(_trimesh_to_vbo_data(build_orbiting_plate_mesh()))
-        self._proj_vao = self._make_vao(_trimesh_to_vbo_data(trimesh.creation.icosphere(subdivisions=1, radius=0.22)))
+        # Smooth high-subdivision glowing energy core + counter-rotating energy rings (NO basic triangles!)
+        self._proj_vao = self._make_vao(_trimesh_to_vbo_data(trimesh.creation.icosphere(subdivisions=2, radius=0.22)))
+        self._energy_ring_vao = self._make_vao(_trimesh_to_vbo_data(trimesh.creation.annulus(r_min=0.30, r_max=0.40, height=0.04, sections=24)))
         self._tome_vao = self._artifact_vaos["book"]
-        self._gate_vao = self._make_vao(_trimesh_to_vbo_data(trimesh.creation.annulus(r_min=0.75, r_max=1.0, height=0.25, sections=16)))
+        self._gate_vao = self._make_vao(_trimesh_to_vbo_data(trimesh.creation.annulus(r_min=0.75, r_max=1.0, height=0.25, sections=24)))
+
+        # Pre-baked smooth radial-glow bloom surface for multicolor spell VFX
+        self._glow_surf = self._make_radial_glow(64)
 
         # Cached 3D dungeon geometry VAOs per layer_index
         self._built_layer_id: int = -1
         self._dungeon_vaos: list[tuple[int, moderngl.VertexArray]] = []
+        self._last_vp: Optional[np.ndarray] = None
 
         # 2D overlay sprites (first-person Grimoire/Sword viewmodels, Grand Spells, item HUD icons)
         self._vfx_sprites = self._load_dir_sprites(_VFX_DIR)
@@ -387,14 +421,44 @@ class ModernGL3DRenderer:
         tex.build_mipmaps()
         return tex
 
+    def _make_radial_glow(self, size: int = 64) -> pygame.Surface:
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / (size - 1) * 2.0 - 1.0
+        r = np.sqrt(xx * xx + yy * yy)
+        # Pre-multiply RGB by radial falloff so BLEND_RGB_ADD produces a silky zero-edge bloom halo!
+        falloff = (np.clip(1.0 - r, 0.0, 1.0) ** 2.4) * 165.0
+        val = falloff.astype(np.uint8)
+        rgb = np.stack([val, val, val], axis=2)
+        return pygame.image.frombuffer(rgb.tobytes(), (size, size), "RGB").copy()
+
+    def _bytes_to_gl_tex(self, raw: bytes, size: int = 256) -> moderngl.Texture:
+        tex = self.ctx.texture((size, size), 3, raw)
+        tex.repeat_x = True
+        tex.repeat_y = True
+        tex.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
+        tex.build_mipmaps()
+        return tex
+
     def _upload_dungeon_textures(self) -> None:
-        self._gl_textures[1] = self._surf_to_gl_tex(self.atlas.tile_stone, PALETTE["charcoal"])
-        self._gl_textures[2] = self._surf_to_gl_tex(self.atlas.tile_pillar, PALETTE["stone_mid"])
-        self._gl_textures[3] = self._surf_to_gl_tex(self.atlas.get_prop("ossuary_alcove"), PALETTE["slate_etch"])
-        self._gl_textures[4] = self._surf_to_gl_tex(self.atlas.get_prop("bookshelf"), (48, 36, 32))
-        self._gl_textures[5] = self._surf_to_gl_tex(self.atlas.get_prop("iron_gate"), PALETTE["ink_deep"])
-        self._gl_textures[0] = self._gl_textures[1]  # Floor
-        self._gl_textures[9] = self._gl_textures[2]  # Vaulted ceiling
+        # High-resolution 256x256 procedural Gothic cathedral textures (lairs + floors + ceilings)
+        self._gl_textures[0] = self._bytes_to_gl_tex(make_floor_flagstone_tex(256))
+        self._gl_textures[1] = self._bytes_to_gl_tex(make_ashlar_wall_tex(256))
+        self._gl_textures[2] = self._bytes_to_gl_tex(make_pillar_tex(256))
+        self._gl_textures[3] = self._bytes_to_gl_tex(make_ossuary_tex(256))
+        self._gl_textures[4] = self._bytes_to_gl_tex(make_bookshelf_tex(256))
+        self._gl_textures[5] = self._bytes_to_gl_tex(make_stained_glass_tex(256))
+        self._gl_textures[6] = self._bytes_to_gl_tex(make_boss_altar_wall_tex(256))
+        self._gl_textures[9] = self._bytes_to_gl_tex(make_vaulted_ceiling_tex(256))
+        # High-resolution 256x256 seam-free triplanar mob, boss & marble/metal textures
+        self._mob_tex_ids: dict[str, int] = {
+            "censer_knight": 10,
+            "gargoyle": 11,
+            "ink_wraith": 12,
+            "eclipse_warden": 13,
+            "hollow_engraver": 14,
+            "marble": 15,
+        }
+        for kind, tid in self._mob_tex_ids.items():
+            self._gl_textures[tid] = self._bytes_to_gl_tex(make_mob_armor_tex(kind, 256))
 
     def _make_vao(self, packed: np.ndarray) -> moderngl.VertexArray:
         vbo = self.ctx.buffer(packed.tobytes())
@@ -433,8 +497,8 @@ class ModernGL3DRenderer:
 
         grid = world.grid
         gh, gw = grid.shape
-        wall_h = 2.65
-        buckets: dict[int, list[list[float]]] = {k: [] for k in (0, 1, 2, 3, 4, 5, 9)}
+        wall_h = 3.6
+        buckets: dict[int, list[list[float]]] = {k: [] for k in (0, 1, 2, 3, 4, 5, 6, 9)}
 
         def add_quad(tex_id: int, p0, p1, p2, p3, n, u_max=1.0, v_max=1.0):
             b = buckets[tex_id]
@@ -442,9 +506,9 @@ class ModernGL3DRenderer:
                             (p0, (0.0, 0.0)), (p2, (u_max, v_max)), (p3, (0.0, v_max))):
                 b.append([pos[0], pos[1], pos[2], n[0], n[1], n[2], uv[0], uv[1]])
 
-        # Floor & Closed Vaulted Ceiling across entire dungeon
-        add_quad(0, (0, 0, 0), (gw, 0, 0), (gw, 0, gh), (0, 0, gh), (0, 1, 0), float(gw), float(gh))
-        add_quad(9, (0, wall_h, gh), (gw, wall_h, gh), (gw, wall_h, 0), (0, wall_h, 0), (0, -1, 0), float(gw), float(gh))
+        # Floor & Closed Vaulted Ceiling across entire extended 28x28 cathedral lair
+        add_quad(0, (0, 0, 0), (gw, 0, 0), (gw, 0, gh), (0, 0, gh), (0, 1, 0), float(gw) * 0.5, float(gh) * 0.5)
+        add_quad(9, (0, wall_h, gh), (gw, wall_h, gh), (gw, wall_h, 0), (0, wall_h, 0), (0, -1, 0), float(gw) * 0.5, float(gh) * 0.5)
 
         # 3D Wall Faces only where a solid cell borders an open cell
         for gy in range(gh):
@@ -452,16 +516,17 @@ class ModernGL3DRenderer:
                 cid = int(grid[gy, gx])
                 if cid <= 0:
                     continue
-                tid = cid if cid in (1, 2, 3, 4, 5) else 1
+                tid = cid if cid in (1, 2, 3, 4, 5, 6) else 1
+                v_rep = 1.0 if tid in (5, 6) else 1.25
                 # North (-Z), South (+Z), West (-X), East (+X)
                 if gy > 0 and grid[gy - 1, gx] == 0:
-                    add_quad(tid, (gx + 1, 0, gy), (gx, 0, gy), (gx, wall_h, gy), (gx + 1, wall_h, gy), (0, 0, -1), 1.0, 1.5)
+                    add_quad(tid, (gx + 1, 0, gy), (gx, 0, gy), (gx, wall_h, gy), (gx + 1, wall_h, gy), (0, 0, -1), 1.0, v_rep)
                 if gy < gh - 1 and grid[gy + 1, gx] == 0:
-                    add_quad(tid, (gx, 0, gy + 1), (gx + 1, 0, gy + 1), (gx + 1, wall_h, gy + 1), (gx, wall_h, gy + 1), (0, 0, 1), 1.0, 1.5)
+                    add_quad(tid, (gx, 0, gy + 1), (gx + 1, 0, gy + 1), (gx + 1, wall_h, gy + 1), (gx, wall_h, gy + 1), (0, 0, 1), 1.0, v_rep)
                 if gx > 0 and grid[gy, gx - 1] == 0:
-                    add_quad(tid, (gx, 0, gy), (gx, 0, gy + 1), (gx, wall_h, gy + 1), (gx, wall_h, gy), (-1, 0, 0), 1.0, 1.5)
+                    add_quad(tid, (gx, 0, gy), (gx, 0, gy + 1), (gx, wall_h, gy + 1), (gx, wall_h, gy), (-1, 0, 0), 1.0, v_rep)
                 if gx < gw - 1 and grid[gy, gx + 1] == 0:
-                    add_quad(tid, (gx + 1, 0, gy + 1), (gx + 1, 0, gy), (gx + 1, wall_h, gy), (gx + 1, wall_h, gy + 1), (1, 0, 0), 1.0, 1.5)
+                    add_quad(tid, (gx + 1, 0, gy + 1), (gx + 1, 0, gy), (gx + 1, wall_h, gy), (gx + 1, wall_h, gy + 1), (1, 0, 0), 1.0, v_rep)
 
         for tid, verts_list in buckets.items():
             if verts_list:
@@ -488,7 +553,7 @@ class ModernGL3DRenderer:
         self.prog["u_anim_mode"].value = anim_mode
         self.prog["u_anim_time"].value = anim_time
         self.prog["u_hatch_strength"].value = hatch
-        if use_tex == 1:
+        if use_tex in (1, 2):
             self._gl_textures[tex_id].use(0)
         vao.render()
 
@@ -518,53 +583,62 @@ class ModernGL3DRenderer:
             math.sin(pitch),
             math.sin(yaw) * math.cos(pitch),
         ], dtype=np.float32)
-        proj = _perspective(self.fov, self.rw / float(self.rh), 0.12, 42.0)
+        proj = _perspective(self.fov, self.rw / float(self.rh), 0.12, 56.0)
         view = _look_at(eye, eye + fwd, np.array([0.0, 1.0, 0.0], dtype=np.float32))
+        self._last_vp = proj @ view
 
         self.prog["u_proj"].write(proj.T.tobytes())
         self.prog["u_view"].write(view.T.tobytes())
         self.prog["u_cam_pos"].value = tuple(float(v) for v in eye)
         self.prog["u_zone_tint"].value = _ZONE_TINTS.get(getattr(world, "zone_id", "nave_of_ash"), (1.0, 0.96, 0.88))
         self.prog["u_fog_color"].value = fog_col
-        self.prog["u_fog_density"].value = 0.08 if sun_active else 0.135
+        self.prog["u_fog_density"].value = 0.045 if sun_active else 0.062
         self.prog["u_sun_boost"].value = 1.45 if sun_active else 1.0
         self.prog["u_tex"].value = 0
 
-        # 1. Render Closed 3D Vaulted Dungeon Walls, Floor & Ceiling
+        # 1. Render Textured Closed 3D Vaulted Cathedral Lair (Floors, Ashlar Walls, Stained Glass, Boss Altar & Starry Ceiling)
         for tid, vao in self._dungeon_vaos:
-            col = (0.70, 0.68, 0.65) if tid == 9 else (0.95, 0.92, 0.88)
-            self._draw_vao(vao, np.eye(4, dtype=np.float32), col, use_tex=1, tex_id=tid, hatch=0.55)
+            if tid == 5:
+                # Luminous multicolored Gothic stained-glass lancet & rose windows!
+                self._draw_vao(vao, np.eye(4, dtype=np.float32), (1.05, 1.05, 1.05), use_tex=1, tex_id=tid, emissive=(0.26, 0.22, 0.30), hatch=0.18)
+            elif tid == 6:
+                # Boss Sanctum obsidian-and-gold tapestry walls
+                self._draw_vao(vao, np.eye(4, dtype=np.float32), (1.05, 1.0, 0.96), use_tex=1, tex_id=tid, emissive=(0.10, 0.05, 0.04), hatch=0.35)
+            elif tid == 9:
+                self._draw_vao(vao, np.eye(4, dtype=np.float32), (0.90, 0.90, 0.96), use_tex=1, tex_id=tid, emissive=(0.04, 0.04, 0.08), hatch=0.35)
+            else:
+                self._draw_vao(vao, np.eye(4, dtype=np.float32), (1.05, 1.02, 0.98), use_tex=1, tex_id=tid, hatch=0.42)
 
-        # 2. Render TRUE 3D GPU-Animated Hunyuan3D Enemy & Boss Meshes!
+        # 2. Render TRUE 3D Textured GPU-Animated Hunyuan3D Enemy & Multi-Phase Boss Meshes!
         for e in world.enemies:
             if e.dead:
                 continue
             vao = self._enemy_vaos.get(e.kind)
             if vao is None:
                 continue
-            h_scale = 2.15 if e.is_boss else 1.55
-            # Orient 3D model facing toward player
+            h_scale = (2.55 if getattr(e, "phase", 1) >= 2 else 2.25) if e.is_boss else 1.58
             yaw_e = math.atan2(world.player_x - e.x, world.player_y - e.y)
             astate = getattr(e, "anim_state", "idle")
             if astate == "windup":
                 amode = 2
-                emis = (0.85, 0.22, 0.18) if not e.is_boss else (0.95, 0.65, 0.15)
+                emis = (0.90, 0.24, 0.18) if not e.is_boss else (1.0, 0.68, 0.16)
             elif astate == "attack":
                 amode = 3
-                emis = (0.45, 0.12, 0.10)
+                emis = (0.50, 0.14, 0.12)
             elif astate == "hurt":
                 amode = 4
                 emis = (0.95, 0.92, 0.85)
             elif e.kind in ("gargoyle", "ink_wraith"):
                 amode = 5
-                emis = (0.08, 0.06, 0.10)
+                emis = (0.08, 0.06, 0.12)
             else:
                 amode = 1 if astate == "walk" else 0
-                emis = (0.04, 0.03, 0.04)
+                emis = (0.28, 0.10, 0.14) if (e.is_boss and getattr(e, "phase", 1) >= 2) else (0.05, 0.04, 0.05)
 
-            base_col = (0.92, 0.86, 0.74) if not e.is_boss else (0.96, 0.82, 0.62)
+            mob_tid = self._mob_tex_ids.get(e.kind, 15)
+            base_col = (1.15, 1.12, 1.08) if not e.is_boss else (1.22, 1.12, 1.02)
             m = _model_mat(e.x, max(0.0, e.z), e.y, yaw=yaw_e, sx=h_scale, sy=h_scale, sz=h_scale)
-            self._draw_vao(vao, m, base_col, use_tex=0, emissive=emis, anim_mode=amode, anim_time=float(e.anim_time), hatch=0.95)
+            self._draw_vao(vao, m, base_col, use_tex=2, tex_id=mob_tid, emissive=emis, anim_mode=amode, anim_time=float(e.anim_time), hatch=0.65)
 
             # Unique animated 3D signature features per enemy/boss!
             if e.kind == "censer_knight":
@@ -595,17 +669,17 @@ class ModernGL3DRenderer:
                 hm = _model_mat(e.x, max(0.0, e.z) + 1.35, e.y, yaw=yaw_e + math.sin(time_s * 1.5) * 0.25, sx=1.45, sy=1.45, sz=1.45)
                 self._draw_vao(self._halo_vao, hm, (0.96, 0.76, 0.28), emissive=(0.90, 0.62, 0.14), hatch=0.35)
 
-        # 3. Render 3D Engraved Isaac Relic Pedestals & Distinct Sculpted 3D Artifacts (Trident, Orb, Amulet, Book, Chalice, Phial, Censer, Wand!)
+        # 3. Render 3D Textured Marble Pedestals & Distinct Sculpted 3D Artifacts
         for ped in getattr(world, "pedestals", []):
             if ped.collected:
                 continue
-            self._draw_vao(self._pedestal_vao, _model_mat(ped.x, 0.0, ped.y, sx=0.85, sy=0.85, sz=0.85), (0.65, 0.60, 0.56), hatch=0.75)
+            self._draw_vao(self._pedestal_vao, _model_mat(ped.x, 0.0, ped.y, sx=0.85, sy=0.85, sz=0.85), (0.88, 0.85, 0.82), use_tex=2, tex_id=15, hatch=0.55)
             rc = tuple(c / 255.0 for c in ped.relic.color)
             art_key = RELIC_MODEL_MAP.get(ped.relic.id, "orb")
             art_vao = self._artifact_vaos.get(art_key, self._artifact_vaos["orb"])
             sc = 0.85 if art_key in ("trident", "wand") else 0.68
             rm = _model_mat(ped.x, 0.92, ped.y, yaw=time_s * 1.8, sx=sc, sy=sc, sz=sc)
-            self._draw_vao(art_vao, rm, rc, emissive=(rc[0] * 0.65, rc[1] * 0.65, rc[2] * 0.65), anim_mode=6, anim_time=time_s, hatch=0.45)
+            self._draw_vao(art_vao, rm, rc, use_tex=2, tex_id=15, emissive=(rc[0] * 0.65, rc[1] * 0.65, rc[2] * 0.65), anim_mode=6, anim_time=time_s, hatch=0.35)
 
         # 4. Render 3D Open Grimoire Spell Tomes (real V-shaped open 3D book!)
         for t in world.tomes:
@@ -613,7 +687,7 @@ class ModernGL3DRenderer:
                 continue
             tc = (0.95, 0.76, 0.30) if t.quest_item else (0.78, 0.88, 0.94)
             tm = _model_mat(t.x, 0.85, t.y, yaw=time_s * 1.3, sx=0.72, sy=0.72, sz=0.72)
-            self._draw_vao(self._tome_vao, tm, tc, emissive=(tc[0] * 0.45, tc[1] * 0.45, tc[2] * 0.45), anim_mode=6, anim_time=time_s, hatch=0.55)
+            self._draw_vao(self._tome_vao, tm, tc, use_tex=2, tex_id=15, emissive=(tc[0] * 0.45, tc[1] * 0.45, tc[2] * 0.45), anim_mode=6, anim_time=time_s, hatch=0.45)
 
         # 5. Render 3D Descent Gate when layer is cleared
         if getattr(world, "descent_gate", None) is not None:
@@ -621,17 +695,42 @@ class ModernGL3DRenderer:
             gm = _model_mat(gx, 1.15, gy, yaw=time_s * 0.9, sx=1.1, sy=1.1, sz=1.1)
             self._draw_vao(self._gate_vao, gm, (0.96, 0.76, 0.30), emissive=(0.85, 0.60, 0.15), hatch=0.25)
 
-        # 6. Render 3D Spell Projectiles & Glowing 3D Ribbon Trail Nodes!
+        # 6. Render Multicolor 3D Spell Orbs + Dual Counter-Rotating Energy Rings + Gradient Trails (ZERO basic triangles!)
         for p in world.projectiles:
             pc = tuple(c / 255.0 for c in p.color)
-            ps = 0.55 * float(getattr(p, "scale", 1.0))
-            py_h = max(0.2, 0.95 + float(getattr(p, "z", 0.0)))
-            self._draw_vao(self._proj_vao, _model_mat(p.x, py_h, p.y, yaw=time_s * 5.0, sx=ps, sy=ps, sz=ps), pc, emissive=pc, hatch=0.1)
+            sc_rgb = tuple(c / 255.0 for c in getattr(p, "secondary_color", (255, 224, 140)))
+            gc_rgb = tuple(c / 255.0 for c in getattr(p, "glow_color", (140, 220, 255)))
+            ps = 0.52 * float(getattr(p, "scale", 1.0))
+            py_h = max(0.22, 0.95 + float(getattr(p, "z", 0.0)))
+            # Radiant core orb
+            self._draw_vao(self._proj_vao, _model_mat(p.x, py_h, p.y, yaw=time_s * 6.0, sx=ps, sy=ps, sz=ps), (1.0, 1.0, 1.0), emissive=pc, hatch=0.0)
+            # Outer counter-rotating multicolor energy halo rings
+            rm1 = _model_mat(p.x, py_h, p.y, yaw=time_s * 7.5, sx=ps * 1.45, sy=ps * 1.45, sz=ps * 1.45)
+            self._draw_vao(self._energy_ring_vao, rm1, sc_rgb, emissive=sc_rgb, hatch=0.0)
+            rm2 = _model_mat(p.x, py_h, p.y, yaw=-time_s * 6.2 + 1.1, sx=ps * 1.25, sy=ps * 1.25, sz=ps * 1.25)
+            self._draw_vao(self._energy_ring_vao, rm2, gc_rgb, emissive=gc_rgb, hatch=0.0)
+
             trail = getattr(p, "trail", None) or []
+            n_tr = max(1, len(trail))
             for idx, (tx, ty, tz) in enumerate(trail):
-                frac = (idx + 1) / max(1, len(trail) + 1)
-                ts_n = ps * 0.62 * frac
-                self._draw_vao(self._proj_vao, _model_mat(tx, max(0.15, 0.95 + tz), ty, sx=ts_n, sy=ts_n, sz=ts_n), pc, emissive=(pc[0] * 0.6, pc[1] * 0.6, pc[2] * 0.6), hatch=0.0)
+                frac = (idx + 1) / float(n_tr + 1)
+                # Smooth multicolor gradient along trajectory ribbon (glow_color -> secondary_color -> core)
+                if frac < 0.5:
+                    k = frac * 2.0
+                    tc = (gc_rgb[0] * (1 - k) + sc_rgb[0] * k, gc_rgb[1] * (1 - k) + sc_rgb[1] * k, gc_rgb[2] * (1 - k) + sc_rgb[2] * k)
+                else:
+                    k = (frac - 0.5) * 2.0
+                    tc = (sc_rgb[0] * (1 - k) + pc[0] * k, sc_rgb[1] * (1 - k) + pc[1] * k, sc_rgb[2] * (1 - k) + pc[2] * k)
+                ts_n = ps * (0.28 + 0.56 * frac)
+                self._draw_vao(self._proj_vao, _model_mat(tx, max(0.18, 0.95 + tz), ty, sx=ts_n, sy=ts_n, sz=ts_n), tc, emissive=(tc[0] * 0.85, tc[1] * 0.85, tc[2] * 0.85), hatch=0.0)
+
+        # 7. Render 3D Expanding Multicolor Shockwave Rings for Explosions / Ground Slams / Boss Novas
+        for ex in getattr(world, "explosions", []):
+            prog = 1.0 - (ex.remaining / max(0.01, ex.max_life))
+            ec = tuple(c / 255.0 for c in ex.color)
+            rad_s = 0.6 + prog * ex.radius * 1.1
+            em = _model_mat(ex.x, 0.65 + prog * 0.4, ex.y, yaw=time_s * 4.0, sx=rad_s, sy=rad_s * 0.5, sz=rad_s)
+            self._draw_vao(self._energy_ring_vao, em, ec, emissive=(ec[0] * (1.0 - prog), ec[1] * (1.0 - prog), ec[2] * (1.0 - prog)), hatch=0.0)
 
         # Read GPU framebuffer into Pygame surface & upscale cleanly to 1280x720
         raw_px = self.fbo.read(components=3)
@@ -650,6 +749,27 @@ class ModernGL3DRenderer:
         time_s: float,
     ) -> None:
         w, h = self.width, self.height
+
+        # Additive Screen-Space Multicolor Bloom Halos projected onto 3D Spell Projectiles!
+        if self._last_vp is not None and world.projectiles:
+            vp = self._last_vp
+            for p in world.projectiles:
+                wp = np.array([p.x, max(0.22, 0.95 + float(getattr(p, "z", 0.0))), p.y, 1.0], dtype=np.float32)
+                clip = vp @ wp
+                if clip[3] <= 0.15:
+                    continue
+                ndc_x = clip[0] / clip[3]
+                ndc_y = clip[1] / clip[3]
+                if abs(ndc_x) > 1.2 or abs(ndc_y) > 1.2:
+                    continue
+                sx = int((ndc_x * 0.5 + 0.5) * w)
+                sy = int((1.0 - (ndc_y * 0.5 + 0.5)) * h)
+                rad_px = max(20, min(96, int(130.0 * float(getattr(p, "scale", 1.0)) / max(1.0, float(clip[3])))))
+                for col_rgb, mul in ((getattr(p, "glow_color", p.color), 1.25), (p.color, 0.72)):
+                    sz = max(12, int(rad_px * mul))
+                    g = pygame.transform.smoothscale(self._glow_surf, (sz, sz))
+                    g.fill(col_rgb, special_flags=pygame.BLEND_RGB_MULT)
+                    surface.blit(g, g.get_rect(center=(sx, sy)), special_flags=pygame.BLEND_RGB_ADD)
 
         # Grand Spells & Brimstone Crimson Blood-Laser Beam
         if world.active_sun is not None:
