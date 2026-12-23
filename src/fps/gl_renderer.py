@@ -16,6 +16,20 @@ from src.config import PALETTE
 from src.contracts import EnchantmentType, SpellId, WeaponType
 from src.engine.art_loader import DoreArtAtlas
 from src.fps.customization import CharacterCustomization
+from src.fps.item_meshes import (
+    RELIC_MODEL_MAP,
+    build_3d_amulet,
+    build_3d_book,
+    build_3d_censer,
+    build_3d_chalice,
+    build_3d_orb,
+    build_3d_phial,
+    build_3d_trident,
+    build_3d_wand,
+    build_orbiting_plate_mesh,
+    build_solar_halo_mesh,
+    decimate_watertight,
+)
 
 _MODELS_DIR = Path(__file__).resolve().parents[2] / "assets" / "models"
 _VFX_DIR = Path(__file__).resolve().parents[2] / "assets" / "vfx"
@@ -210,14 +224,11 @@ def _model_mat(tx: float, ty: float, tz: float, yaw: float = 0.0, sx: float = 1.
 
 
 def _trimesh_to_vbo_data(mesh: trimesh.Trimesh, max_faces: int = 16000) -> np.ndarray:
-    """Normalize a 3D mesh to feet-at-y=0, height=1.0 and pack interleaved [pos3, norm3, uv2]."""
+    """Watertight vertex-clustered decimation + normalize to feet-at-y=0, max_span=1.0."""
+    if len(mesh.faces) > max_faces:
+        mesh = decimate_watertight(mesh, grid_res=56)
     verts = np.asarray(mesh.vertices, dtype=np.float32)
     faces = np.asarray(mesh.faces, dtype=np.int32)
-    if len(faces) > max_faces:
-        # Uniform random face subset preserves full silhouette density cleanly
-        rng = np.random.default_rng(42)
-        idx = rng.choice(len(faces), size=max_faces, replace=False)
-        faces = faces[idx]
 
     vmin, vmax = verts.min(axis=0), verts.max(axis=0)
     cx = (vmin[0] + vmax[0]) * 0.5
@@ -311,13 +322,24 @@ class ModernGL3DRenderer:
         self._gl_textures: dict[int, moderngl.Texture] = {}
         self._upload_dungeon_textures()
 
-        # Upload real 3D Hunyuan3D .glb models + procedural 3D boss & prop meshes to GPU VAOs!
+        # Upload watertight 3D Hunyuan3D .glb models + 8 distinct sculpted 3D artifact VAOs + unique enemy attachments!
         self._enemy_vaos: dict[str, moderngl.VertexArray] = {}
         self._load_3d_enemy_meshes()
         self._pedestal_vao = self._make_vao(_trimesh_to_vbo_data(self._build_pedestal_mesh()))
-        self._relic_vao = self._make_vao(_trimesh_to_vbo_data(trimesh.creation.icosphere(subdivisions=1, radius=0.32)))
+        self._artifact_vaos: dict[str, moderngl.VertexArray] = {
+            "book": self._make_vao(_trimesh_to_vbo_data(build_3d_book())),
+            "trident": self._make_vao(_trimesh_to_vbo_data(build_3d_trident())),
+            "orb": self._make_vao(_trimesh_to_vbo_data(build_3d_orb())),
+            "amulet": self._make_vao(_trimesh_to_vbo_data(build_3d_amulet())),
+            "chalice": self._make_vao(_trimesh_to_vbo_data(build_3d_chalice())),
+            "phial": self._make_vao(_trimesh_to_vbo_data(build_3d_phial())),
+            "censer": self._make_vao(_trimesh_to_vbo_data(build_3d_censer())),
+            "wand": self._make_vao(_trimesh_to_vbo_data(build_3d_wand())),
+        }
+        self._halo_vao = self._make_vao(_trimesh_to_vbo_data(build_solar_halo_mesh()))
+        self._plate_vao = self._make_vao(_trimesh_to_vbo_data(build_orbiting_plate_mesh()))
         self._proj_vao = self._make_vao(_trimesh_to_vbo_data(trimesh.creation.icosphere(subdivisions=1, radius=0.22)))
-        self._tome_vao = self._make_vao(_trimesh_to_vbo_data(trimesh.creation.box(extents=[0.55, 0.14, 0.42])))
+        self._tome_vao = self._artifact_vaos["book"]
         self._gate_vao = self._make_vao(_trimesh_to_vbo_data(trimesh.creation.annulus(r_min=0.75, r_max=1.0, height=0.25, sections=16)))
 
         # Cached 3D dungeon geometry VAOs per layer_index
@@ -538,22 +560,54 @@ class ModernGL3DRenderer:
             m = _model_mat(e.x, max(0.0, e.z), e.y, yaw=yaw_e, sx=h_scale, sy=h_scale, sz=h_scale)
             self._draw_vao(vao, m, base_col, use_tex=0, emissive=emis, anim_mode=amode, anim_time=float(e.anim_time), hatch=0.95)
 
-        # 3. Render 3D Engraved Isaac Relic Pedestals & Spinning 3D Artifacts
+            # Unique animated 3D signature features per enemy/boss!
+            if e.kind == "censer_knight":
+                # Swinging fiery brass censer hanging beside the knight!
+                sw_a = math.sin(time_s * 4.5 + e.x) * 0.35
+                cx_c = e.x + math.cos(yaw_e + 1.3 + sw_a) * 0.55
+                cy_c = e.y + math.sin(yaw_e + 1.3 + sw_a) * 0.55
+                cm = _model_mat(cx_c, 0.55 + abs(math.sin(time_s * 4.5)) * 0.12, cy_c, yaw=time_s * 2.0, sx=0.55, sy=0.55, sz=0.55)
+                self._draw_vao(self._artifact_vaos["censer"], cm, (0.92, 0.72, 0.32), emissive=(0.85, 0.35, 0.10), hatch=0.45)
+            elif e.kind == "gargoyle":
+                # Rotating spiked iron halo behind flying Cherubim!
+                hm = _model_mat(e.x, max(0.0, e.z) + 1.15, e.y, yaw=time_s * 1.4, sx=0.72, sy=0.72, sz=0.72)
+                self._draw_vao(self._halo_vao, hm, (0.72, 0.70, 0.68), emissive=(0.25, 0.20, 0.18), hatch=0.6)
+            elif e.kind in ("ink_wraith", "hollow_engraver"):
+                # Orbiting glowing engraved copperplates / scripture tablets!
+                n_plates = 4 if e.is_boss else 2
+                orb_r = 0.95 if e.is_boss else 0.68
+                for pi in range(n_plates):
+                    ang = time_s * (1.8 if e.is_boss else 2.2) + pi * (math.tau / n_plates)
+                    px_p = e.x + math.cos(ang) * orb_r
+                    py_p = e.y + math.sin(ang) * orb_r
+                    pz_p = max(0.0, e.z) + 0.95 + math.sin(time_s * 3.0 + pi) * 0.22
+                    pm = _model_mat(px_p, pz_p, py_p, yaw=-ang, sx=0.55, sy=0.55, sz=0.55)
+                    col_p = (0.75, 0.22, 0.28) if e.is_boss else (0.72, 0.80, 0.88)
+                    self._draw_vao(self._plate_vao, pm, col_p, emissive=(col_p[0] * 0.6, col_p[1] * 0.4, col_p[2] * 0.5), hatch=0.5)
+            elif e.kind == "eclipse_warden":
+                # Colossal rotating Golden Solar Monstrance Halo behind the boss!
+                hm = _model_mat(e.x, max(0.0, e.z) + 1.35, e.y, yaw=yaw_e + math.sin(time_s * 1.5) * 0.25, sx=1.45, sy=1.45, sz=1.45)
+                self._draw_vao(self._halo_vao, hm, (0.96, 0.76, 0.28), emissive=(0.90, 0.62, 0.14), hatch=0.35)
+
+        # 3. Render 3D Engraved Isaac Relic Pedestals & Distinct Sculpted 3D Artifacts (Trident, Orb, Amulet, Book, Chalice, Phial, Censer, Wand!)
         for ped in getattr(world, "pedestals", []):
             if ped.collected:
                 continue
-            self._draw_vao(self._pedestal_vao, _model_mat(ped.x, 0.0, ped.y, sx=0.9, sy=0.9, sz=0.9), (0.65, 0.60, 0.56), hatch=0.75)
+            self._draw_vao(self._pedestal_vao, _model_mat(ped.x, 0.0, ped.y, sx=0.85, sy=0.85, sz=0.85), (0.65, 0.60, 0.56), hatch=0.75)
             rc = tuple(c / 255.0 for c in ped.relic.color)
-            rm = _model_mat(ped.x, 1.05, ped.y, yaw=time_s * 1.8, sx=0.75, sy=0.75, sz=0.75)
-            self._draw_vao(self._relic_vao, rm, rc, emissive=(rc[0] * 0.7, rc[1] * 0.7, rc[2] * 0.7), anim_mode=6, anim_time=time_s, hatch=0.35)
+            art_key = RELIC_MODEL_MAP.get(ped.relic.id, "orb")
+            art_vao = self._artifact_vaos.get(art_key, self._artifact_vaos["orb"])
+            sc = 0.85 if art_key in ("trident", "wand") else 0.68
+            rm = _model_mat(ped.x, 0.92, ped.y, yaw=time_s * 1.8, sx=sc, sy=sc, sz=sc)
+            self._draw_vao(art_vao, rm, rc, emissive=(rc[0] * 0.65, rc[1] * 0.65, rc[2] * 0.65), anim_mode=6, anim_time=time_s, hatch=0.45)
 
-        # 4. Render 3D Floating Spell Tomes
+        # 4. Render 3D Open Grimoire Spell Tomes (real V-shaped open 3D book!)
         for t in world.tomes:
             if t.collected:
                 continue
-            tc = (0.95, 0.76, 0.30) if t.quest_item else (0.72, 0.86, 0.92)
-            tm = _model_mat(t.x, 0.85, t.y, yaw=time_s * 1.4, sx=0.9, sy=0.9, sz=0.9)
-            self._draw_vao(self._tome_vao, tm, tc, emissive=(tc[0] * 0.5, tc[1] * 0.5, tc[2] * 0.5), anim_mode=6, anim_time=time_s, hatch=0.5)
+            tc = (0.95, 0.76, 0.30) if t.quest_item else (0.78, 0.88, 0.94)
+            tm = _model_mat(t.x, 0.85, t.y, yaw=time_s * 1.3, sx=0.72, sy=0.72, sz=0.72)
+            self._draw_vao(self._tome_vao, tm, tc, emissive=(tc[0] * 0.45, tc[1] * 0.45, tc[2] * 0.45), anim_mode=6, anim_time=time_s, hatch=0.55)
 
         # 5. Render 3D Descent Gate when layer is cleared
         if getattr(world, "descent_gate", None) is not None:
