@@ -11,7 +11,7 @@ from src.config import FPS, PALETTE, SCREEN_HEIGHT, SCREEN_WIDTH, TITLE
 from src.contracts import EnchantmentType, SpellId, WeaponType
 from src.engine.art_loader import DoreArtAtlas
 from src.fps.arena_world import ArenaWorld, LAYERS
-from src.fps import checkpoint
+from src.fps import checkpoint, camp
 from src.fps.customization import CharacterCustomization, CustomizationUI
 from src.fps.raycaster import FPSRenderer
 from src.fps.tome_ui import GrimoireTomeUI, SPELL_META
@@ -91,6 +91,28 @@ class FPSGame:
                 self.running = False
                 return
 
+            if self.mode == "camp":
+                choice = None
+                if event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_RETURN:
+                        choice = 3
+                    elif pygame.K_1 <= event.key <= pygame.K_3:
+                        choice = event.key - pygame.K_1
+                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    choice = next((i for i,r in enumerate([*camp.CARDS,camp.NEXT])
+                                   if r.collidepoint(event.pos)),None)
+                if choice == 3:
+                    self.world.leave_camp()
+                    self.mode = "playing"
+                    self._set_mouse_capture(True)
+                    self._save_stage()
+                elif choice is not None:
+                    if self.world.buy(choice):
+                        self.market_msg = "Purchased " + self.world.stock[choice].name
+                    else:
+                        self.market_msg = "Already sold" if choice in self.world.sold else "Not enough gold"
+                continue
+
             if self.mode == "victory":
                 if event.type == pygame.KEYDOWN and event.key == pygame.K_RETURN:
                     self.quests = QuestSystem()
@@ -146,7 +168,14 @@ class FPSGame:
                     self.mode = "grimoire"
                     self._set_mouse_capture(False)
                 elif self.mode == "playing":
-                    if event.key == pygame.K_q:
+                    if event.key == pygame.K_f:
+                        self.world.open_chest()
+                    elif event.key == pygame.K_F7 and self.debug and self.world.layer_index < len(LAYERS)-1:
+                        self.world.showcase = True
+                        self.world.gold = 165
+                        self.world.in_camp = True
+                        self._enter_camp()
+                    elif event.key == pygame.K_q:
                         self.world.active_weapon = (
                             WeaponType.GREATSWORD
                             if self.world.active_weapon == WeaponType.DAGGER
@@ -209,12 +238,20 @@ class FPSGame:
             self.world.player_pitch = max(-0.45, min(0.45, self.world.player_pitch - my * 0.0022))
 
         self.world.move_player(forward, strafe, jump, dash, dt, slide_or_slam=slide_or_slam)
-        previous = self.world.layer_index
         self.world.update(dt)
         if self.world.completed:
             self.mode = "victory"
             self._set_mouse_capture(False)
-        elif previous != self.world.layer_index and not self.headless and not self.world.showcase:
+        elif self.world.in_camp:
+            self._enter_camp()
+
+    def _enter_camp(self):
+        self.mode = "camp"
+        self.market_msg = "Choose an offer with 1 - 3 or click to buy"
+        self._set_mouse_capture(False)
+
+    def _save_stage(self):
+        if not self.headless and not self.world.showcase:
             try:
                 checkpoint.save(self.world)
                 self.quests.add_notification("Checkpoint saved   /   F5 in wardrobe to resume",3)
@@ -327,6 +364,13 @@ class FPSGame:
                 pygame.draw.circle(self.screen, rel.color, box.center, 8)
 
         world = self.world
+        c = world.chest
+        near = math.hypot(world.player_x-c.x,world.player_y-c.y) <= 1.85
+        hint = "Chest opened" if c.collected else "Chest  /  gold square"
+        if not c.collected and near and world.clear_path(world.player_x, world.player_y, c.x, c.y):
+            hint = "[F] Open chest"
+        gold = self._font_sm.render(f"{world.gold} gold    /    {hint}", True, PALETTE["solar_gold"], PALETTE["ink_void"])
+        self.screen.blit(gold,(26,248))
         enemies = sum(not e.dead for e in world.enemies)
         task = f"{enemies} foes" if enemies else "North gate open"
         stage = world.layer_index+1
@@ -383,9 +427,8 @@ class FPSGame:
             for gx in range(self.world.w):
                 if self.world.grid[gy, gx] > 0:
                     pygame.draw.rect(self.screen, PALETTE["slate_etch"], (mx0 + gx * cell, my0 + gy * cell, cell, cell))
-        for ped in self.world.pedestals:
-            if not ped.collected:
-                pygame.draw.rect(self.screen, ped.relic.color, (mx0 + int(ped.x * cell) - 2, my0 + int(ped.y * cell) - 2, 5, 5))
+        if not c.collected:
+            pygame.draw.rect(self.screen, PALETTE["solar_gold"], (mx0 + int(c.x * cell) - 3, my0 + int(c.y * cell) - 3, 7, 7),2)
         for t in self.world.tomes:
             if not t.collected:
                 pygame.draw.circle(self.screen, PALETTE["solar_gold"], (mx0 + int(t.x * cell), my0 + int(t.y * cell)), 3)
@@ -487,6 +530,10 @@ class FPSGame:
                 label = "Checkpoint unreadable" if self.save_error else "[F5] Resume last stage checkpoint"
                 hint = self._font_md.render(label,True,PALETTE["solar_gold"])
                 self.screen.blit(hint,hint.get_rect(center=(927,568)))
+            return
+
+        if self.mode == "camp":
+            camp.draw_camp(self)
             return
 
         self.renderer.render_world(self.screen, self.world, self.custom, self.time_s)

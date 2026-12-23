@@ -24,17 +24,19 @@ def test_distinct_pages_from_combat_and_quests():
     assert PAGES.keys() == SPELL_CATALOG.keys()
     for e in w.enemies[:3]:
         w._damage_enemy(e, 999, EnchantmentType.NONE)
-    assert ArenaPage.CHAIN in w.unlocked_spells
-    assert ArenaPage.STILL not in w.unlocked_spells
-    for t in w.tomes:
-        w.player_x, w.player_y = t.x, t.y
-        w.update(.01)
-    w._damage_enemy(w.active_boss, 999, EnchantmentType.NONE)
-    assert ArenaPage.STILL in w.unlocked_spells
-    assert SpellId.SUMMON_SUN in w.unlocked_spells
-    w._setup_layer(1)
-    w._damage_enemy(w.active_boss, 999, EnchantmentType.NONE)
-    assert set(w.unlocked_spells) == set(PAGES) - set(SEALS)
+    assert not w.tomes and len(w.coins) == 3
+    assert ArenaPage.CHAIN not in w.unlocked_spells
+    for stage in range(5):
+        w._setup_layer(stage)
+        w.player_x, w.player_y = w.chest.x, w.chest.y
+        assert w.open_chest()
+        boss = w.active_boss
+        w._damage_enemy(boss, 9999, EnchantmentType.NONE)
+        assert w.tomes and w.coins[-1][2] == 25
+        w.player_x, w.player_y = boss.x, boss.y
+        w.gather()
+        assert all(t.collected for t in w.tomes)
+    assert set(w.unlocked_spells) == set(PAGES)
     equip(w, SpellId.SUMMON_MONSTROSITY)
     w.assign_spell_to_slot(2, SpellId.SUMMON_MONSTROSITY)
     assert len(set(w.spell_slots)) == 6

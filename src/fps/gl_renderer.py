@@ -14,6 +14,7 @@ import trimesh
 
 from src.config import PALETTE
 from src.fps.arc_fx import draw_arcs
+from src.fps.vaults import ACCENTS, vault_mesh
 from src.fps.seals import draw_seals
 from src.fps.chapters import TINTS
 from src.fps.textures import campaign_floor
@@ -207,6 +208,14 @@ void main() {
         if (mat == 2 || mat == 6)
             albedo += .55*pow(max(dot(reflect(-L_key,N),V),0.0),18.0);
     }
+    if (u_use_tex==1 && abs(N.y)<.3) {
+        albedo *= .58 * (1.-.64*smoothstep(2.,8.,v_world_pos.y));
+    }
+    if (u_use_tex==1 && N.y>.9 && v_world_pos.y<.01) {
+        float aisle = abs(v_world_pos.x-14.);
+        if (aisle<1.32) albedo = mix(albedo,vec3(.24,.026,.036),.74);
+        if (abs(aisle-1.19)<.022 || abs(aisle-1.28)<.014) albedo=vec3(.76,.48,.16);
+    }
     vec3 col = albedo * u_zone_tint * light;
 
     // Screen-space Gustave Dore woodcut crosshatching in midtones & shadows!
@@ -339,7 +348,10 @@ class ModernGL3DRenderer:
         # Upload watertight 3D Hunyuan3D .glb models + 8 distinct sculpted 3D artifact VAOs + unique enemy attachments!
         self._enemy_vaos: dict[str, moderngl.VertexArray] = {}
         self._load_3d_enemy_meshes()
-        self._pedestal_vao = self._make_vao(_trimesh_to_vbo_data(self._build_pedestal_mesh()))
+        blade = trimesh.creation.icosphere(subdivisions=0)
+        blade.vertices[blade.vertices[:,0]>0,0] *= 2.8
+        self._blade = self._make_vao(_trimesh_to_vbo_data(blade))
+        self._box = self._make_vao(_trimesh_to_vbo_data(trimesh.creation.box()))
         self._artifact_vaos: dict[str, moderngl.VertexArray] = {
             "book": self._make_vao(_trimesh_to_vbo_data(build_3d_book())),
             "trident": self._make_vao(_trimesh_to_vbo_data(build_3d_trident())),
@@ -463,15 +475,44 @@ class ModernGL3DRenderer:
                 mesh = effigy("eclipse_warden" if kind == "censer_knight" else "ink_wraith")
             self._enemy_vaos[kind] = self._make_vao(_trimesh_to_vbo_data(mesh, max_faces=14000))
 
-    def _build_pedestal_mesh(self) -> trimesh.Trimesh:
-        base = trimesh.creation.box(extents=[0.75, 0.14, 0.75])
-        base.apply_translation([0, 0.07, 0])
-        col = trimesh.creation.cylinder(radius=0.26, height=0.58, sections=8)
-        col.apply_transform(trimesh.transformations.rotation_matrix(-math.pi * 0.5, [1, 0, 0]))
-        col.apply_translation([0, 0.43, 0])
-        top = trimesh.creation.box(extents=[0.68, 0.12, 0.68])
-        top.apply_translation([0, 0.78, 0])
-        return trimesh.util.concatenate([base, col, top])
+    def _summons(self, world):
+        for x,z in world.knife_positions():
+            angle = math.atan2(z-world.player_y,x-world.player_x)
+            yaw = math.pi/2-angle
+            y = .8+.1*math.cos(2*angle)
+            def part(mesh,offset,sy,sz,sx,color):
+                m = _model_mat(x+offset*math.sin(angle),y-sy*.5,z-offset*math.cos(angle),
+                               yaw=yaw,sx=sx,sy=sy,sz=sz)
+                self._draw_vao(mesh,m,color,emissive=color,hatch=0)
+            part(self._blade,.12,.14,.085,.58,(.22,1.,.76))
+            part(self._box,-.17,.27,.06,.038,(1.,.68,.2))
+            part(self._box,-.27,.052,.055,.21,(.31,.16,.17))
+        if not world.serpent:
+            return
+        x,z,delay,shots = world.serpent
+        a = world.breath_angle
+        dx,dz = math.cos(a), math.sin(a)
+        def scale(cx,cy,cz,r,h,length,col):
+            m = _model_mat(cx,cy-h*.5,cz,yaw=-a,sx=length,sy=h,sz=r)
+            self._draw_vao(self._proj_vao,m,col,emissive=col,hatch=.12)
+        for j in range(34):
+            u = j/33
+            wave = (shots+delay/.52)*2.2
+            phase = u*11+wave*.4
+            radius = .44*(1-u)
+            r = .18+.115*u
+            scale(x+radius*math.sin(phase),.12+1.33*u,z+radius*math.cos(phase),
+                  r,r,r,(.95,.12+.16*(j%2),.018))
+        scale(x,1.45,z,.44,.36,.55,(.63,.055,.011))
+        scale(x+.22*dx,1.49,z+.22*dz,.34,.14,.41,(.92,.17,.012))
+        scale(x+.21*dx,1.32+.07*delay,z+.21*dz,.28,.08,.39,(.83,.08,.01))
+        for sign in (-1,1):
+            ex,ez = x-sign*.17*dz,z+sign*.17*dx
+            scale(ex+.1*dx,1.55,ez+.1*dz,.086,.083,.072,(2.,1.6,.21))
+            scale(ex-.12*dx,1.64,ez-.12*dz,.066,.28,.071,(1.,.57,.08))
+            scale(ex+.29*dx,1.40,ez+.29*dz,.04,.115,.04,(1.,.82,.48))
+        r = .23*(.62-delay)
+        scale(x+.38*dx,1.4,z+.38*dz,r,r,r,(2.,.85,.09))
 
     def _rebuild_dungeon_vaos(self, world: Any) -> None:
         for _, vao in self._dungeon_vaos:
@@ -480,7 +521,7 @@ class ModernGL3DRenderer:
 
         grid = world.grid
         gh, gw = grid.shape
-        wall_h = 3.6
+        wall_h = 9.0
         buckets: dict[int, list[list[float]]] = {k: [] for k in (0, 1, 2, 3, 4, 5, 6, 9)}
 
         def add_quad(tex_id: int, p0, p1, p2, p3, n, u_max=1.0, v_max=1.0):
@@ -500,7 +541,12 @@ class ModernGL3DRenderer:
                 if cid <= 0:
                     continue
                 tid = cid if cid in (1, 2, 3, 4, 5, 6) else 1
-                v_rep = 1.0
+                wall_h = 9 if gx in (0,27) or gy in (0,27) else (3.88 if cid==2 else 2.65)
+                v_rep = wall_h/3
+                if wall_h < 9:
+                    add_quad(1,(gx,wall_h,gy),(gx+1,wall_h,gy),(gx+1,wall_h,gy+1),(gx,wall_h,gy+1),(0,1,0))
+                if tid == 3:
+                    tid = 1
                 # North (-Z), South (+Z), West (-X), East (+X)
                 if gy > 0 and grid[gy - 1, gx] == 0:
                     add_quad(tid, (gx + 1, 0, gy), (gx, 0, gy), (gx, wall_h, gy), (gx + 1, wall_h, gy), (0, 0, -1), 1.0, v_rep)
@@ -515,6 +561,8 @@ class ModernGL3DRenderer:
             if verts_list:
                 arr = np.array(verts_list, dtype=np.float32)
                 self._dungeon_vaos.append((tid, self._make_vao(arr)))
+        for k, packed in vault_mesh(world.layer_index):
+            self._dungeon_vaos.append((20+k, self._make_vao(packed)))
         self._built_layer_id = world.layer_index
 
     def _draw_vao(
@@ -556,6 +604,9 @@ class ModernGL3DRenderer:
         sun_active = world.active_sun is not None
         mon_active = world.active_monstrosity is not None
         fog_col = (0.24, 0.17, 0.08) if sun_active else ((0.16, 0.04, 0.07) if mon_active else (0.045, 0.04, 0.055))
+        accent = ACCENTS[world.layer_index]
+        if not sun_active and not mon_active:
+            fog_col = tuple(.023+.105*c for c in accent)
         self.ctx.clear(fog_col[0], fog_col[1], fog_col[2], 1.0)
 
         # Camera in 3D: world (x, y) -> OpenGL (X=x, Y=height, Z=y)
@@ -583,6 +634,11 @@ class ModernGL3DRenderer:
 
         # 1. Render Textured Closed 3D Vaulted Cathedral Lair (Floors, Ashlar Walls, Stained Glass, Boss Altar & Starry Ceiling)
         for tid, vao in self._dungeon_vaos:
+            if tid >= 20:
+                colors = ((.11,.12,.17), (.61,.38,.14), tuple(c*.37 for c in accent), accent)
+                glow = tuple(1.65*c for c in accent) if tid==23 else (.02,.014,.008)
+                self._draw_vao(vao,np.eye(4,dtype=np.float32),colors[tid-20],emissive=glow,hatch=.32)
+                continue
             if tid == 5:
                 # Luminous multicolored Gothic stained-glass lancet & rose windows!
                 self._draw_vao(vao, np.eye(4, dtype=np.float32), (1.05, 1.05, 1.05), use_tex=1, tex_id=tid, emissive=(0.26, 0.22, 0.30), hatch=0.18)
@@ -655,23 +711,36 @@ class ModernGL3DRenderer:
                     col_p = (0.62, 0.17, 0.26) if e.is_boss else (0.32, 0.49, 0.65)
                     self._draw_vao(self._plate_vao, pm, col_p, emissive=(col_p[0] * 0.6, col_p[1] * 0.4, col_p[2] * 0.5), hatch=0.5)
 
-        # 3. Render 3D Textured Marble Pedestals & Distinct Sculpted 3D Artifacts
-        for ped in getattr(world, "pedestals", []):
-            if ped.collected:
-                continue
-            self._draw_vao(self._pedestal_vao, _model_mat(ped.x, 0.0, ped.y, sx=0.85, sy=0.85, sz=0.85), (0.88, 0.85, 0.82), use_tex=2, tex_id=15, hatch=0.55)
-            rc = tuple(c / 255.0 for c in TIERS[RELIC_TIERS[ped.relic.id]])
-            art_key = RELIC_MODEL_MAP.get(ped.relic.id, "orb")
-            art_vao = self._artifact_vaos.get(art_key, self._artifact_vaos["orb"])
-            sc = 0.85 if art_key in ("trident", "wand") else 0.68
-            rm = _model_mat(ped.x, 0.92, ped.y, yaw=time_s * 1.8, sx=sc, sy=sc, sz=sc)
-            self._draw_vao(art_vao, rm, rc, use_tex=2, tex_id=15, emissive=(rc[0] * 0.65, rc[1] * 0.65, rc[2] * 0.65), anim_mode=6, anim_time=time_s, hatch=0.35)
-
+        self._summons(world)
+        c = world.chest
+        brass = (.84,.52,.16)
+        wood = (.24,.06,.035)
+        def box(dx, y, dz, a, b, d, color, glow=(0,0,0)):
+            self._draw_vao(self._box,_model_mat(c.x+dx,y,c.y+dz,sx=a,sy=b,sz=d),
+                           color,emissive=glow,hatch=.26)
+        box(0,0,0,1.12,.53,.7,wood)
+        for h in (.02,.46):
+            box(0,h,0,1.16,.064,.74,brass)
+        for dx in (-.42,.42):
+            box(dx,.02,0,.074,.51,.76,brass)
+        if not c.collected:
+            box(0,.53,0,1.12,.22,.7,wood)
+            for dx in (-.42,.42):
+                box(dx,.53,0,.074,.24,.75,brass)
+            box(0,.39,0,.18,.22,.79,brass,(1,.6,.08))
+            box(0,.52,0,1.14,.025,.73,brass,(2,1,.22))
+        else:
+            box(0,.53,-.31,1.12,.63,.10,wood)
+            box(0,.53,0,.98,.01,.55,(.02,.01,.01))
+        for x,y,value in world.coins:
+            r = .48 if value>5 else .31
+            self._draw_vao(self._proj_vao,_model_mat(x,.38+.08*math.sin(time_s*3+x),y,
+                           yaw=time_s*2,sx=r,sy=r,sz=.09),brass,emissive=(1.9,1.17,.1))
         # 4. Render 3D Open Grimoire Spell Tomes (real V-shaped open 3D book!)
         for t in world.tomes:
             if t.collected:
                 continue
-            tc = (0.95, 0.76, 0.30) if t.quest_item else tuple(c/255 for c in TIERS[PAGES[t.spell_id][0]])
+            tc = (0.95, 0.76, 0.30) if not t.spell_id else tuple(c/255 for c in TIERS[PAGES[t.spell_id][0]])
             tm = _model_mat(t.x, 0.85, t.y, yaw=time_s * 1.3, sx=0.72, sy=0.72, sz=0.72)
             self._draw_vao(self._tome_vao, tm, tc, use_tex=2, tex_id=15, emissive=(tc[0] * 0.45, tc[1] * 0.45, tc[2] * 0.45), anim_mode=6, anim_time=time_s, hatch=0.45)
 
@@ -740,7 +809,7 @@ class ModernGL3DRenderer:
             clip = self._last_vp @ np.array([x, .93, y, 1])
             if clip[3] > .15:
                 return w*.5*(1+clip[0]/clip[3]), h*.5*(1-clip[1]/clip[3])
-        draw_seals(surface,world,project)
+        draw_seals(surface,world,project,models=True)
         if world.arcs:
             draw_arcs(surface, world.arcs, project)
 

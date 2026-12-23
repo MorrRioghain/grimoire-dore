@@ -521,10 +521,10 @@ class FPSRenderer:
             if not t.collected:
                 d2 = (t.x - px) ** 2 + (t.y - py) ** 2
                 items.append((d2, "tome", t))
-        for ped in getattr(world, "pedestals", []):
-            if not ped.collected:
-                d2 = (ped.x - px) ** 2 + (ped.y - py) ** 2
-                items.append((d2, "pedestal", ped))
+        c = world.chest
+        items.append(((c.x-px)**2+(c.y-py)**2, "chest", c))
+        for x,y,value in world.coins:
+            items.append(((x-px)**2+(y-py)**2, "coin", dict(x=x,y=y,value=value)))
         if getattr(world, "descent_gate", None) is not None:
             gx, gy = world.descent_gate
             items.append(((gx - px) ** 2 + (gy - py) ** 2, "descent_gate", {"x": gx, "y": gy}))
@@ -671,28 +671,19 @@ class FPSRenderer:
                     col = PALETTE["solar_gold"] if obj.quest_item else PALETTE["glyph_silver"]
                     pygame.draw.circle(surface, col, (screen_x, cy), r + 6, 2)
 
-            elif kind == "pedestal":
-                # Real Engraved Gothic Stone Pedestal + Bespoke Isaac Relic Artifact Model!
-                foot_y = horizon_px + int((self.height * 0.5) / ty) + v_shift_px
-                ped_spr = self._item_sprites.get("pedestal")
-                item_spr = self._item_sprites.get(obj.relic.id)
-                ped_h = max(24, min(155, int(165 / ty)))
-                if ped_spr is not None:
-                    sc_ped = pygame.transform.smoothscale(ped_spr, (ped_h, ped_h))
-                    surface.blit(sc_ped, sc_ped.get_rect(midbottom=(screen_x, foot_y)))
-                bob = int(math.sin(time_s * 3.8 + obj.x) * (12 / max(1.0, ty)))
-                ry = foot_y - ped_h - max(10, int(36 / ty)) + bob
-                item_sz = max(22, min(135, int(145 / ty)))
-                aura = self._vfx_sprites.get("ember" if obj.relic.brimstone or obj.relic.explosive else "quill")
-                if aura is not None:
-                    ar = pygame.transform.rotozoom(aura, time_s * 70.0, (item_sz * 1.15) / max(1, aura.get_width()))
-                    surface.blit(ar, ar.get_rect(center=(screen_x, ry)), special_flags=pygame.BLEND_RGB_ADD)
-                pygame.draw.circle(surface, TIERS[RELIC_TIERS[obj.relic.id]], (screen_x,ry), item_sz//2, 2)
-                if item_spr is not None:
-                    sc_item = pygame.transform.smoothscale(item_spr, (item_sz, item_sz))
-                    surface.blit(sc_item, sc_item.get_rect(center=(screen_x, ry)))
+            elif kind in ("chest", "coin"):
+                foot = horizon_px + int(self.height*.5/ty) + v_shift_px
+                r = max(6,min(210,int(193/ty)))
+                gold = (251,194,78)
+                if kind == "coin":
+                    pygame.draw.circle(surface,gold,(screen_x,foot-r//2),max(3,r//7))
                 else:
-                    pygame.draw.circle(surface, obj.relic.color, (screen_x, ry), max(8, item_sz // 3))
+                    rect = pygame.Rect(screen_x-r,foot-r,2*r,r)
+                    pygame.draw.rect(surface,(95,39,23),rect)
+                    pygame.draw.rect(surface,gold,rect,max(1,r//14))
+                    if not obj.collected:
+                        pygame.draw.line(surface,gold,rect.midleft,rect.midright,max(1,r//14))
+                        pygame.draw.circle(surface,gold,rect.center,max(2,r//6))
 
             elif kind == "descent_gate":
                 arch = self.atlas.get_prop("portal_arch")

@@ -11,6 +11,8 @@ class ArenaPage(str, Enum):
     BLADES = "widow_choir"
     RIPOSTE = "pyre_oath"
     BLOOM = "grave_blossom"
+    DAGGERS = "moon_knives"
+    SERPENT = "fire_serpent"
     STAR = "starfall"
 
 
@@ -26,16 +28,16 @@ SPELL_CATALOG = {
         "Stop foes and hostile bolts for three seconds.", "The scribe left one measure of the hymn unwritten.",
         (180, 150, 255)),
 }
-TIERS = {"Common": (203, 196, 169), "Rare": (105, 200, 255),
+TIERS = {"Uncommon": (102, 226, 167), "Common": (203, 196, 169), "Rare": (105, 200, 255),
          "Epic": (213, 151, 255), "Legendary": (255, 193, 74)}
 # Rarity, source, effect. Order also determines keyboard navigation.
 PAGES = {
     SpellId.LUMINOUS_QUILL: ("Common", "Starting page", "Rapid helix shot. Carries all shot modifiers."),
-    SpellId.GALE_SIGIL: ("Common", "West aisle", "Vault upward and repel foes within 4.8 m."),
-    SpellId.IRON_BRAMBLE: ("Rare", "East aisle", "Lob three thorn mortars in a fan."),
-    SpellId.AEGIS_HALO: ("Rare", "Central nave", "Ward yourself and cut nearby foes for 6.5 s."),
-    ArenaPage.CHAIN: ("Rare", "Slay 3 foes", "Aim at a foe. Arc to three more for fading damage."),
-    ArenaPage.STILL: ("Epic", "Defeat a boss", "Freeze foes and hostile bolts for 3 s. Bosses resist after 1 s."),
+    SpellId.GALE_SIGIL: ("Common", "Boss I", "Vault upward and repel foes within 4.8 m."),
+    SpellId.IRON_BRAMBLE: ("Rare", "Boss II", "Lob three thorn mortars in a fan."),
+    SpellId.AEGIS_HALO: ("Rare", "Boss III", "Ward yourself and cut nearby foes for 6.5 s."),
+    ArenaPage.CHAIN: ("Rare", "Boss V", "Aim at a foe. Arc to three more for fading damage."),
+    ArenaPage.STILL: ("Epic", "Boss IV", "Freeze foes and hostile bolts for 3 s. Bosses resist after 1 s."),
     SpellId.SUMMON_SUN: ("Legendary", "Lenses + Warden", "Scorch a wide area with repeated bursts for 6.5 s."),
     SpellId.SUMMON_MONSTROSITY: ("Legendary", "Plates + Engraver", "Drag foes inward for 2.5 s, then bite and heal per victim."),
 }
@@ -48,10 +50,18 @@ SEALS = {
     ArenaPage.STAR: ("Starfall", "Legendary", 44, 8, (187,145,255), "Mark visible foes. After 1.2 s, meteors hit their old positions."),
 }
 for stage, (sid, (name, tier, cost, cd, color, desc)) in enumerate(SEALS.items(), 1):
-    PAGES[sid] = (tier, f"Clear stage {stage}", desc)
+    PAGES[sid] = (tier, f"Boss {stage}", desc)
     SPELL_CATALOG[sid] = SpellDefinition(sid, name, SpellTier.ARCANE, cost, cd, desc,
         f"A seal recovered beyond the gate of stage {stage}.", color)
 
+
+SUMMONS = {
+    ArenaPage.DAGGERS: ("Moon Knives", "Uncommon", 16, 7, (104,245,197), "Four orbiting daggers cut through nearby enemies for 5 s."),
+    ArenaPage.SERPENT: ("Fire Serpent", "Epic", 32, 8, (255,98,42), "Bite a visible foe, then spit five burning bolts from the coil."),
+}
+for stage, (sid, (name, tier, cost, cd, color, desc)) in enumerate(SUMMONS.items(), 1):
+    PAGES[sid] = (tier, f"Boss {stage}", desc)
+    SPELL_CATALOG[sid] = SpellDefinition(sid, name, SpellTier.ARCANE, cost, cd, desc, name, color)
 
 RELIC_TIERS = {
     "crickets_censer": "Common", "twenty_twenty": "Common", "soy_inkwell": "Common",
@@ -63,7 +73,7 @@ RELIC_TIERS = {
 
 def draw_relics(catalog, owned, depth, rng):
     """Draw without replacement, exhausting unseen items before repeats."""
-    weights = dict(zip(TIERS, (10, 5 + depth, 2 + 2 * depth, 1 + 2 * depth)))
+    weights = dict(zip(("Common","Rare","Epic","Legendary"), (10, 5 + depth, 2 + 2 * depth, 1 + 2 * depth)))
     picks = []
     for _ in range(4):
         pool = [k for k in catalog if k not in owned and k not in picks]

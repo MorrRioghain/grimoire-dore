@@ -263,7 +263,7 @@ class GrimoireTomeUI:
         surface.blit(self._font_hd.render(f"COLLECTED RELICS ({len(world.relics)}):", True, PALETTE["parchment"]), (rp.left, ry))
         ry += 28
         if not world.relics:
-            surface.blit(self._font_sm.render("No relics claimed yet. Gather 3D artifacts from cathedral pedestals.", True, PALETTE["ash_light"]), (rp.left, ry))
+            surface.blit(self._font_sm.render("No relics claimed yet. Open chests or trade at camp.", True, PALETTE["ash_light"]), (rp.left, ry))
         else:
             for r_idx, rel in enumerate(world.relics[-10:]):
                 row_y = ry + r_idx * 28
